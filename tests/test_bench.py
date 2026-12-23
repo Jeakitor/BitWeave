@@ -34,14 +34,14 @@ class TestBench(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(results)),
                              ["environment.txt", "results.csv", "summary.md"])
 
-        self.assertEqual(len(rows), 3 * 4 * 4)  # files x block sizes x modes
+        self.assertEqual(len(rows), 3 * 4 * 5)  # files x block sizes x modes
         self.assertEqual(tuple(rows[0]), run_bench.FIELDS)
         for r in rows:
             data = files[r["category"], r["file"]]
             self.assertEqual(r["sha256"], hashlib.sha256(data).hexdigest())
             self.assertEqual(int(r["blocks"]), -(-len(data) // int(r["B"])))
             self.assertEqual(int(r["blocks"]),
-                             sum(int(r[f"{c}_blocks"]) for c in ("raw", "huffman", "lzw")))
+                             sum(int(r[f"{c}_blocks"]) for c in run_bench.CODECS))
             if not data:
                 self.assertEqual((r["A"], r["R"], r["S"]), ("53", "n/a", "n/a"))
 

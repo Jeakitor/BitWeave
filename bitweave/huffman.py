@@ -13,7 +13,7 @@ from itertools import chain, repeat
 
 from bitweave.archive import ArchiveError
 
-BITMAP_SIZE = 32
+ALPHABET = 256
 COUNT_SIZE = 4
 MAX_CODE_LENGTH = 32
 LOOKUP_BITS = 11  # codes up to this length are decoded with one table lookup
@@ -69,51 +69,91 @@ def canonical_codes(lengths):
 
 
 # ---------- encoding ----------
+# write_code, code_text and pack_text are shared with the LZ77 codec.
+
+def write_code(lengths, alphabet):
+    """Bitmap of present symbols, then one length byte per present symbol."""
+    bitmap = bytearray((alphabet + 7) // 8)
+    for s in lengths:
+        bitmap[s >> 3] |= 0x80 >> (s & 7)
+    return bytes(bitmap) + bytes(lengths[s] for s in sorted(lengths))
+
+
+def code_text(lengths):
+    """{symbol: canonical code as a string of 0s and 1s}"""
+    return {s: format(code, f"0{L}b") for s, (code, L) in canonical_codes(lengths).items()}
+
+
+def pack_text(bits):
+    """Bit count, then the bits. Joining codes as text and converting once is about 5x faster
+    than one BitWriter call per symbol."""
+    pad = -len(bits) % 8
+    payload = (int(bits or "0", 2) << pad).to_bytes((len(bits) + pad) // 8, "big")
+    return struct.pack("<I", len(bits)) + payload
+
 
 def encode(data):
     if not data:
         raise ValueError("empty block: empty files have no blocks")
     lengths = code_lengths(data)
-    codes = canonical_codes(lengths)
-
-    bitmap = bytearray(BITMAP_SIZE)
-    for s in lengths:
-        bitmap[s >> 3] |= 0x80 >> (s & 7)
-    length_bytes = bytes(lengths[s] for s in sorted(lengths))
-
-    # Join the codes as text and convert once: about 5x faster than one BitWriter call per symbol.
-    text = {s: format(code, f"0{L}b") for s, (code, L) in codes.items()}
-    bits = "".join(map(text.__getitem__, data))
-    pad = -len(bits) % 8
-    payload = (int(bits, 2) << pad).to_bytes((len(bits) + pad) // 8, "big")
-    return bytes(bitmap) + length_bytes + struct.pack("<I", len(bits)) + payload
+    text = code_text(lengths)
+    return write_code(lengths, ALPHABET) + pack_text("".join(map(text.__getitem__, data)))
 
 
 # ---------- decoding ----------
+# read_code, read_payload, payload_words, make_decoder and long_code are shared with LZ77.
 
-def _parse_metadata(body):
-    """Validate metadata; return (symbols, lengths, bit_count, payload). Raises ArchiveError."""
-    if len(body) < BITMAP_SIZE + COUNT_SIZE:
-        raise ArchiveError("Huffman body shorter than minimum metadata")
-    symbols = [s for s in range(256) if body[s >> 3] & (0x80 >> (s & 7))]
+def read_code(body, pos, alphabet):
+    """Read and validate what write_code wrote; return (symbols, lengths, next position).
+    An empty code is returned as two empty lists: the caller decides if that is allowed."""
+    size = (alphabet + 7) // 8
+    bitmap = body[pos:pos + size]
+    if len(bitmap) < size:
+        raise ArchiveError("body too short for its symbol bitmap")
+    symbols = [s for s in range(size * 8) if bitmap[s >> 3] & (0x80 >> (s & 7))]
+    if symbols and symbols[-1] >= alphabet:
+        raise ArchiveError("unused symbol bitmap bits are set")
+    pos += size
     k = len(symbols)
-    if k == 0:
-        raise ArchiveError("Huffman bitmap has no symbols")
-    if len(body) < BITMAP_SIZE + k + COUNT_SIZE:
-        raise ArchiveError("Huffman body too short for its code lengths")
-    lengths = list(body[BITMAP_SIZE:BITMAP_SIZE + k])
+    lengths = list(body[pos:pos + k])
+    if len(lengths) < k:
+        raise ArchiveError("body too short for its code lengths")
     if any(not 1 <= L <= MAX_CODE_LENGTH for L in lengths):
         raise ArchiveError("Huffman code length outside 1..32")
     if k == 1:
         if lengths[0] != 1:
             raise ArchiveError("single-symbol code must have length 1")
-    elif sum(1 << (MAX_CODE_LENGTH - L) for L in lengths) != 1 << MAX_CODE_LENGTH:
+    elif k and sum(1 << (MAX_CODE_LENGTH - L) for L in lengths) != 1 << MAX_CODE_LENGTH:
         raise ArchiveError("Huffman code lengths are not a complete prefix code (Kraft sum != 1)")
-    (bit_count,) = struct.unpack_from("<I", body, BITMAP_SIZE + k)
-    payload = body[BITMAP_SIZE + k + COUNT_SIZE:]
+    return symbols, lengths, pos + k
+
+
+def read_payload(body, pos):
+    """Read what pack_text wrote; return (bit count, payload)."""
+    if len(body) < pos + COUNT_SIZE:
+        raise ArchiveError("body too short for its payload bit count")
+    (bit_count,) = struct.unpack_from("<I", body, pos)
+    payload = body[pos + COUNT_SIZE:]
     if len(payload) != (bit_count + 7) // 8:
-        raise ArchiveError("Huffman body length does not match payload bit count")
-    return symbols, lengths, bit_count, payload
+        raise ArchiveError("body length does not match payload bit count")
+    pad = len(payload) * 8 - bit_count
+    if pad and payload[-1] & ((1 << pad) - 1):
+        raise ArchiveError("non-zero padding bits")
+    return bit_count, payload
+
+
+def payload_words(payload):
+    """The payload as 64-bit big-endian words, then zeros without end."""
+    padded = payload + bytes(-len(payload) % 8)
+    return chain(struct.unpack(f">{len(padded) // 8}Q", padded), repeat(0))
+
+
+def _parse_metadata(body):
+    """Validate metadata; return (symbols, lengths, bit_count, payload). Raises ArchiveError."""
+    symbols, lengths, pos = read_code(body, 0, ALPHABET)
+    if not symbols:
+        raise ArchiveError("Huffman bitmap has no symbols")
+    return symbols, lengths, *read_payload(body, pos)
 
 
 def _decode_tables(symbols, lengths):
@@ -156,26 +196,37 @@ def _lookup_table(ordered, count, width):
     return table + [(0, 0)] * ((1 << width) - len(table))
 
 
+def make_decoder(symbols, lengths):
+    """Return (lookup table, its index width, longest code, canonical tables)."""
+    tables = _decode_tables(symbols, lengths)
+    count, _, _, ordered = tables
+    max_len = max(lengths)
+    width = min(max_len, LOOKUP_BITS)
+    return _lookup_table(ordered, count, width), width, max_len, tables
+
+
+def long_code(decoder, acc, avail):
+    """(symbol, length) of the next code when the lookup table does not hold it."""
+    _, width, max_len, tables = decoder
+    for L in range(width + 1, max_len + 1):
+        sym = _match(tables, acc >> (avail - L) & ((1 << L) - 1), L)
+        if sym is not None:
+            return sym, L
+    raise ArchiveError("invalid Huffman code")  # single-symbol code met a 1 bit
+
+
 def decode(body, out_len):
     if type(out_len) is not int or out_len < 1:
         raise ValueError("out_len must be a positive int")
     symbols, lengths, bit_count, payload = _parse_metadata(body)
-    min_len, max_len = min(lengths), max(lengths)
-    if not out_len * min_len <= bit_count <= out_len * max_len:
+    if not out_len * min(lengths) <= bit_count <= out_len * max(lengths):
         raise ArchiveError("Huffman payload bit count impossible for this block length")
-    pad = len(payload) * 8 - bit_count
-    if pad and payload[-1] & ((1 << pad) - 1):
-        raise ArchiveError("non-zero Huffman padding bits")
 
-    tables = _decode_tables(symbols, lengths)
-    count, _, _, ordered = tables
-    width = min(max_len, LOOKUP_BITS)
+    decoder = make_decoder(symbols, lengths)
+    table, width = decoder[0], decoder[1]
     mask = (1 << width) - 1
-    table = _lookup_table(ordered, count, width)
-
-    # Peeking may run past the payload, so it continues with zeros; the total is checked at the end.
-    padded = payload + bytes(-len(payload) % 8)
-    words = chain(struct.unpack(f">{len(padded) // 8}Q", padded), repeat(0))
+    # Peeking may run past the payload, which gives zeros; the total is checked at the end.
+    words = payload_words(payload)
     acc = avail = used = 0  # the low `avail` bits of acc are the next unread bits
     out = bytearray()
     for _ in range(out_len):
@@ -184,12 +235,7 @@ def decode(body, out_len):
             avail += 64
         sym, L = table[acc >> (avail - width) & mask]
         if not L:
-            for L in range(width + 1, max_len + 1):
-                sym = _match(tables, acc >> (avail - L) & ((1 << L) - 1), L)
-                if sym is not None:
-                    break
-            else:
-                raise ArchiveError("invalid Huffman code")  # single-symbol block with a 1 bit
+            sym, L = long_code(decoder, acc, avail)
         out.append(sym)
         avail -= L
         used += L

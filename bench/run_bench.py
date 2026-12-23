@@ -14,13 +14,14 @@ from collections import defaultdict
 
 from bench.make_dataset import DATA_DIR
 from bitweave import engine
-from bitweave.archive import CODEC_HUFFMAN, CODEC_LZW, CODEC_RAW
+from bitweave.archive import CODEC_HUFFMAN, CODEC_LZ77, CODEC_LZW, CODEC_RAW
 
 RESULTS_DIR = os.path.join(os.path.dirname(DATA_DIR), "results")
 BLOCK_SIZES = (4096, 16384, 65536, 262144)
-MODES = {"adaptive": None, "raw": CODEC_RAW, "huffman": CODEC_HUFFMAN, "lzw": CODEC_LZW}
-FIELDS = ("file", "category", "sha256", "n", "B", "mode", "A", "R", "S", "blocks", "raw_blocks",
-          "huffman_blocks", "lzw_blocks", "encode_median_s", "decode_median_s")
+CODECS = {"raw": CODEC_RAW, "huffman": CODEC_HUFFMAN, "lzw": CODEC_LZW, "lz77": CODEC_LZ77}
+MODES = {"adaptive": None, **CODECS}
+FIELDS = ("file", "category", "sha256", "n", "B", "mode", "A", "R", "S", "blocks",
+          *(f"{c}_blocks" for c in CODECS), "encode_median_s", "decode_median_s")
 
 
 def timed(func, *args):
@@ -39,11 +40,10 @@ def measure(data, block_size, force, runs):
         if restored != data:
             raise AssertionError("round trip failed")
     n, a = len(data), len(archive)
-    won = [sum(i.codec == c for i in infos) for c in (CODEC_RAW, CODEC_HUFFMAN, CODEC_LZW)]
+    won = {f"{name}_blocks": sum(i.codec == c for i in infos) for name, c in CODECS.items()}
     return {"n": n, "B": block_size, "A": a,
             "R": f"{n / a:.4f}" if n else "n/a", "S": f"{100 * (1 - a / n):.2f}" if n else "n/a",
-            "blocks": len(infos), "raw_blocks": won[0], "huffman_blocks": won[1],
-            "lzw_blocks": won[2], "encode_median_s": statistics.median(encode),
+            "blocks": len(infos), **won, "encode_median_s": statistics.median(encode),
             "decode_median_s": statistics.median(decode)}
 
 
@@ -80,9 +80,9 @@ def summary(rows):
         return ["| " + " | ".join(head) + " |", "|---" * len(head) + "|",
                 *("| " + " | ".join(map(str, line)) + " |" for line in lines), ""]
 
-    out = ["### Q1: blocks won by raw / Huffman / LZW (adaptive)", ""]
+    out = ["### Q1: blocks won by raw / Huffman / LZW / LZ77 (adaptive)", ""]
     out += table(["Category", *kib], [[s, *(" / ".join(
-        str(total(s, b, "adaptive", f"{c}_blocks")) for c in ("raw", "huffman", "lzw"))
+        str(total(s, b, "adaptive", f"{c}_blocks")) for c in CODECS)
         for b in BLOCK_SIZES)] for s in scopes])
     out += ["### Q2: compression ratio n / A (higher is better)", ""]
     out += table(["Category", "Mode", *kib], [[s, m, *(

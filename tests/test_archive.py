@@ -47,7 +47,7 @@ class TestHeader(unittest.TestCase):
                     + b"\xa0\x86\x01\x00\x00\x00\x00\x00" + b"\x02\x00\x00\x00"
                     + bytes(range(32)))
         self.assertEqual(h, expected)
-        self.assertEqual(A.parse_header(h), A.Header(65536, 100000, 2, bytes(range(32))))
+        self.assertEqual(A.parse_header(h), A.Header(65536, 100000, 2, bytes(range(32)), version=1))
 
     def test_parse_wrong_length(self):
         for k in (0, 52, 54):
@@ -59,7 +59,7 @@ class TestHeader(unittest.TestCase):
             A.parse_header(header(magic=b"BWV\x01"))
 
     def test_arc03_bad_version(self):
-        for v in (0, 2, 255):
+        for v in (0, 3, 255):
             with self.assertRaises(ArchiveError):
                 A.parse_header(header(version=v))
 
@@ -85,7 +85,8 @@ class TestHeader(unittest.TestCase):
     def test_bounds(self):
         h = A.parse_header(header(B=1024, n=2500))
         self.assertEqual(A.min_archive_size(h), 53 + 5 * 3)
-        self.assertEqual(A.max_archive_size(h), 53 + 297 * 3 + 4 * 2500)
+        self.assertEqual(A.max_archive_size(h), 53 + 297 * 3 + 4 * 2500)  # version 1
+        self.assertEqual(A.max_archive_size(h._replace(version=2)), 53 + 331 * 3 + 4 * 2500)
         self.assertEqual([A.block_length(h, i) for i in range(3)], [1024, 1024, 452])
 
 
@@ -110,8 +111,16 @@ class TestPackUnpack(unittest.TestCase):
 
     def test_arc06_invalid_codec(self):
         arc = bytearray(raw_archive(b"x" * 10))
-        arc[53] = 3
+        arc[53] = 4
         with self.assertRaises(ArchiveError):
+            A.unpack(bytes(arc))
+
+    def test_arc17_versions(self):
+        arc = bytearray(A.pack(10, 1024, SHA0, [(A.CODEC_LZ77, b"\x01\x02")]))
+        self.assertEqual(arc[4], 2)  # version 2 is written
+        self.assertEqual(A.unpack(bytes(arc))[1], [(A.CODEC_LZ77, b"\x01\x02")])
+        arc[4] = 1  # version 1 has no codec 3
+        with self.assertRaisesRegex(ArchiveError, "codec id 3 for version 1"):
             A.unpack(bytes(arc))
 
     def test_arc07_body_len_exceeds_remaining(self):

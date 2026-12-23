@@ -5,7 +5,7 @@ import unittest
 
 from bitweave import archive as A
 from bitweave import engine as E
-from bitweave import huffman, lzw
+from bitweave import huffman, lz77, lzw
 from bitweave.archive import ArchiveError, SizeLimitError
 
 B = 1024
@@ -25,10 +25,11 @@ def sample_inputs():
 
 
 def one_block_per_codec():
-    """Three blocks built so that Huffman, LZW and raw each win one."""
+    """Four blocks built so that Huffman, LZ77, raw and LZW each win one."""
     rng = random.Random(3)
     skewed = bytes(rng.choices(b"abcd", k=B))  # few symbols, no long repeats
-    return skewed + b"BitWeave " * 113 + b"BitWeav" + rng.randbytes(100)
+    repeated = b"BitWeave " * 113 + b"BitWeav"
+    return skewed + repeated + rng.randbytes(B) + bytes(40)  # LZW has no tables: good when short
 
 
 def s2_bound(n, block_size):
@@ -81,15 +82,16 @@ class TestRoundTrip(unittest.TestCase):
                     block = data[i * B:(i + 1) * B]
                     want = {A.CODEC_RAW: len(block),
                             A.CODEC_HUFFMAN: len(huffman.encode(block)),
-                            A.CODEC_LZW: len(lzw.encode(block))}
+                            A.CODEC_LZW: len(lzw.encode(block)),
+                            A.CODEC_LZ77: len(lz77.encode(block))}
                     self.assertEqual(info.orig_len, len(block))
                     self.assertEqual(info.sizes, want)
-                    # smallest size, then lowest codec id (raw, Huffman, LZW)
+                    # smallest size, then lowest codec id (raw, Huffman, LZW, LZ77)
                     self.assertEqual(info.codec, min(want, key=lambda c: (want[c], c)))
                     self.assertEqual((codec, len(body)), (info.codec, want[info.codec]))
 
     def test_eng03_adaptive_never_larger_than_forced(self):
-        inputs = dict(sample_inputs(), three=one_block_per_codec())
+        inputs = dict(sample_inputs(), four=one_block_per_codec())
         for name, data in inputs.items():
             adaptive = len(E.compress(data, B)[0])
             for codec in A.VALID_CODECS:
@@ -115,7 +117,8 @@ class TestRoundTrip(unittest.TestCase):
     def test_eng07_codec_varies_per_block(self):
         data = one_block_per_codec()
         arc, infos = E.compress(data, B)
-        self.assertEqual([i.codec for i in infos], [A.CODEC_HUFFMAN, A.CODEC_LZW, A.CODEC_RAW])
+        self.assertEqual([i.codec for i in infos],
+                         [A.CODEC_HUFFMAN, A.CODEC_LZ77, A.CODEC_RAW, A.CODEC_LZW])
         self.assertEqual(E.decompress(arc), data)
 
     def test_accepts_bytearray(self):
@@ -138,7 +141,7 @@ class TestArguments(unittest.TestCase):
                 E.compress(b"x", bad)
 
     def test_unknown_force(self):
-        for f in (3, -1, True, 1.0, "lzw"):
+        for f in (4, -1, True, 1.0, "lzw"):
             with self.assertRaises(ValueError, msg=repr(f)):
                 E.compress(b"x", B, force=f)
 
@@ -166,7 +169,7 @@ class TestIntegrity(unittest.TestCase):
             E.decompress(bytes(arc))
 
     def test_malformed_codec_body_rejected(self):
-        for codec in (A.CODEC_HUFFMAN, A.CODEC_LZW):
+        for codec in (A.CODEC_HUFFMAN, A.CODEC_LZW, A.CODEC_LZ77):
             arc = A.pack(3, B, hashlib.sha256(b"abc").digest(), [(codec, b"\x00\x00")])
             with self.assertRaises(ArchiveError):
                 E.decompress(arc)
@@ -178,7 +181,7 @@ class TestIntegrity(unittest.TestCase):
                 E.decompress(arc[:k])
 
     def test_eng09_bit_flip_fuzz(self):
-        data = one_block_per_codec()  # flips reach Huffman, LZW and raw bodies
+        data = one_block_per_codec()  # flips reach the bodies of all four codecs
         arc = E.compress(data, B)[0]
         self.assertLess(len(arc), 2048)
         for pos in range(len(arc)):

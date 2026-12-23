@@ -1,4 +1,6 @@
-"""BitWeave v1 archive format: header, block records, validation and bounded file reads.
+"""BitWeave archive format (versions 1 and 2): header, block records, validation, file reads.
+
+Version 2 has the same layout and adds codec 3. Version 2 is written; both are read.
 
 Must not import bitio or any codec module (one-way dependency, D22).
 Block bodies are opaque here; only raw bodies have a structural length rule.
@@ -9,7 +11,7 @@ import struct
 from typing import NamedTuple
 
 MAGIC = b"BWV\x00"
-VERSION = 1
+VERSION = 2                      # written; READABLE_VERSIONS lists what can be read
 HEADER_FORMAT = "<4sBIQI32s"     # magic, version, B, n, block_count, sha256
 HEADER_SIZE = struct.calcsize(HEADER_FORMAT)
 BLOCK_HEADER_FORMAT = "<BI"      # codec_id, body_len
@@ -17,9 +19,13 @@ BLOCK_HEADER_SIZE = struct.calcsize(BLOCK_HEADER_FORMAT)
 MIN_BLOCK_SIZE = 1024
 MAX_BLOCK_SIZE = 1 << 20
 MAX_ORIGINAL = 64 * (1 << 20)
-CODEC_RAW, CODEC_HUFFMAN, CODEC_LZW = 0, 1, 2
-VALID_CODECS = (CODEC_RAW, CODEC_HUFFMAN, CODEC_LZW)
-MAX_BODY_OVERHEAD = 292          # Huffman worst case: 32 + 256 + 4 bytes of metadata
+CODEC_RAW, CODEC_HUFFMAN, CODEC_LZW, CODEC_LZ77 = 0, 1, 2, 3
+CODECS_BY_VERSION = {1: (CODEC_RAW, CODEC_HUFFMAN, CODEC_LZW),
+                     2: (CODEC_RAW, CODEC_HUFFMAN, CODEC_LZW, CODEC_LZ77)}
+READABLE_VERSIONS = tuple(CODECS_BY_VERSION)
+VALID_CODECS = CODECS_BY_VERSION[VERSION]
+# worst-case metadata: Huffman 32 + 256 + 4 bytes, LZ77 34 + 265 + 3 + 20 + 4 bytes
+MAX_BODY_OVERHEAD = {1: 292, 2: 326}
 
 assert HEADER_SIZE == 53 and BLOCK_HEADER_SIZE == 5
 
@@ -41,6 +47,7 @@ class Header(NamedTuple):
     original_size: int
     block_count: int
     sha256: bytes
+    version: int = VERSION
 
 
 def expected_block_count(n, block_size):
@@ -59,8 +66,9 @@ def min_archive_size(h):
 
 
 def max_archive_size(h):
-    # every valid body is at most 4m + 292 bytes
-    return HEADER_SIZE + (BLOCK_HEADER_SIZE + MAX_BODY_OVERHEAD) * h.block_count + 4 * h.original_size
+    # codes are at most 32 bits per original byte, so a body is at most 4m + metadata bytes
+    overhead = BLOCK_HEADER_SIZE + MAX_BODY_OVERHEAD[h.version]
+    return HEADER_SIZE + overhead * h.block_count + 4 * h.original_size
 
 
 def parse_header(head):
@@ -69,7 +77,7 @@ def parse_header(head):
     magic, version, block_size, n, count, digest = struct.unpack(HEADER_FORMAT, head)
     if magic != MAGIC:
         raise ArchiveError("not a BitWeave archive (bad magic)")
-    if version != VERSION:
+    if version not in READABLE_VERSIONS:
         raise ArchiveError(f"unsupported version {version}")
     if not MIN_BLOCK_SIZE <= block_size <= MAX_BLOCK_SIZE:
         raise ArchiveError(f"block size {block_size} out of range")
@@ -78,7 +86,7 @@ def parse_header(head):
         raise ArchiveError(f"block count {count} inconsistent with size {n}")
     if n > MAX_ORIGINAL:
         raise SizeLimitError(f"original size {n} exceeds the {MAX_ORIGINAL}-byte limit")
-    return Header(block_size, n, count, digest)
+    return Header(block_size, n, count, digest, version)
 
 
 def pack(n, block_size, sha, blocks):
@@ -114,8 +122,8 @@ def unpack(data):
             raise ArchiveError(f"block {i}: truncated block header")
         codec, body_len = struct.unpack_from(BLOCK_HEADER_FORMAT, data, pos)
         pos += BLOCK_HEADER_SIZE
-        if codec not in VALID_CODECS:
-            raise ArchiveError(f"block {i}: invalid codec id {codec}")
+        if codec not in CODECS_BY_VERSION[h.version]:
+            raise ArchiveError(f"block {i}: invalid codec id {codec} for version {h.version}")
         if body_len > len(data) - pos:
             raise ArchiveError(f"block {i}: body length {body_len} exceeds remaining data")
         if codec == CODEC_RAW and body_len != block_length(h, i):

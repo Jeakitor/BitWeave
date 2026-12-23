@@ -84,7 +84,22 @@ Notation: m = block length, n = original size, B = block size. "→ ArchiveError
 | LZW-16 | Extra full code after m bytes | passing |
 | LZW-17 | Non-zero padding | passing |
 
-## 4. Archive — `tests/test_archive.py`
+## 4. LZ77 — `tests/test_lz77.py`
+
+| ID | Case | Expected | Status |
+|---|---|---|---|
+| Z-01 | Worked example, body built by hand | Exact bytes; round trip | passing |
+| Z-02 | Short blocks and lengths around the 259-byte match limit | Round trip | passing |
+| Z-03 | Every match length 4 to 259 | Match found; round trip | passing |
+| Z-04 | Random, text and few-symbol data | Round trip; body ≤ 4m + 326 | passing |
+| Z-05 | Hand-built body: codes up to 32 bits, distances up to 599 999 | Exact output | passing |
+| Z-10, Z-11 | Match before the block, match past its end | → ArchiveError | passing |
+| Z-12, Z-13 | Tables that do not belong together, symbols outside the alphabets | → ArchiveError | passing |
+| Z-14, Z-15, Z-16 | Bad codes, wrong bit count, padding, unassigned code | → ArchiveError | passing |
+| Z-17 | Every strict prefix, one extra byte | → ArchiveError | passing |
+| Z-18 | Every bit flip, random garbage | ArchiveError or output of the right length | passing |
+
+## 5. Archive — `tests/test_archive.py`
 
 | ID | Case | Expected | Status |
 |---|---|---|---|
@@ -93,7 +108,7 @@ Notation: m = block length, n = original size, B = block size. "→ ArchiveError
 | ARC-03 | Version ≠ 1 | → ArchiveError | passing |
 | ARC-04 | B = 1023 and B = 1 048 577 | → ArchiveError | passing |
 | ARC-05 | `block_count ≠ ⌈n/B⌉` | → ArchiveError | passing |
-| ARC-06 | Codec id 3 | → ArchiveError | passing |
+| ARC-06 | Codec id 4 | → ArchiveError | passing |
 | ARC-07 | `body_len` > remaining | → ArchiveError | passing |
 | ARC-08 | Raw `body_len ≠ m` | → ArchiveError | passing |
 | ARC-09 | Trailing byte after last block | → ArchiveError | passing |
@@ -104,8 +119,10 @@ Notation: m = block length, n = original size, B = block size. "→ ArchiveError
 | ARC-14 | `read_archive_file`: size < `53 + 5·count` | → ArchiveError | passing |
 | ARC-15 | `read_input_file`: file > 64 MiB (sparse temp file) | → SizeLimitError before read | passing |
 | ARC-16 | SHA-256 mismatch | → ArchiveError | passing |
+| ARC-17 | Version written; codec 3 inside version 1 | Version 2; → ArchiveError | passing |
+| V1-01 | Archives saved from version 1 (`tests/test_v1_compat.py`) | Restored exactly | passing |
 
-## 5. Engine — `tests/test_engine.py`
+## 6. Engine — `tests/test_engine.py`
 
 Inputs for ENG-01..03: sizes 0, 1, B−1, B, B+1, 3B; zeros, seeded random, text, mixed (text + random + zeros).
 
@@ -113,15 +130,15 @@ Inputs for ENG-01..03: sizes 0, 1, B−1, B, B+1, 3B; zeros, seeded random, text
 |---|---|---|---|
 | ENG-01 | Round trip every input | Byte-exact (S1) | passing |
 | ENG-02 | Adaptive archive size | `A ≤ n + 53 + 5·⌈n/B⌉` (S2) | passing |
-| ENG-03 | Adaptive vs `force=0/1/2` | Adaptive A ≤ each forced A (S3); forced archives round trip | passing |
+| ENG-03 | Adaptive vs `force=0/1/2/3` | Adaptive A ≤ each forced A (S3); forced archives round trip | passing |
 | ENG-04 | Empty input | A = 53; block_count 0; round trip | passing |
-| ENG-05 | `BlockInfo.sizes` | Has all three candidates; chosen = min with tie order | passing |
+| ENG-05 | `BlockInfo.sizes` | Has all four candidates; chosen = min with tie order | passing |
 | ENG-06 | Ties: raw = LZW (3 zero bytes); Huffman = LZW (62 bytes) | Raw chosen; Huffman chosen | passing (no raw = Huffman case) |
-| ENG-07 | Input built with one block per codec | Huffman, LZW, raw chosen in that order; round trip | passing |
+| ENG-07 | Input built with one block per codec | Huffman, LZ77, raw, LZW chosen in that order; round trip | passing |
 | ENG-08 | 200 seeded random inputs, lengths 0..3B | Byte-exact round trip | passing |
-| ENG-09 | Byte-flip fuzz on archives < 2 KB | Each flip → ArchiveError **or** output == original; never other content, never another exception | passing (662-byte archive with all three codecs; all 5 296 flips rejected) |
+| ENG-09 | Byte-flip fuzz on archives < 2 KB | Each flip → ArchiveError **or** output == original; never other content, never another exception | passing (1470-byte archive with all four codecs, 11,760 flips) |
 
-## 6. CLI — `tests/test_cli.py`
+## 7. CLI — `tests/test_cli.py`
 
 | ID | Case | Expected | Status |
 |---|---|---|---|
@@ -129,25 +146,25 @@ Inputs for ENG-01..03: sizes 0, 1, B−1, B, B+1, 3B; zeros, seeded random, text
 | CLI-02 | `decompress` corrupted archive | Error message, non-zero exit, no output file left; an existing output is unchanged | passing |
 | CLI-03 | `compress` file > 64 MiB | Size-limit message, distinct exit code | passing |
 | CLI-04 | `inspect` | Per-block codec, body length, original length | passing |
-| CLI-05 | `compress --report` | Per-block candidate sizes for all three codecs | passing |
+| CLI-05 | `compress --report` | Per-block candidate sizes for all four codecs | passing |
 | CLI-06 | Output already exists | Refused without `--overwrite`, file unchanged | passing |
 | CLI-07 | Write fails or is interrupted | No partial output, no temp file, old output unchanged | passing |
 | CLI-08 | Missing input, folder as output, missing output folder, bad arguments | Exit 1 (paths) or 2 (arguments), no traceback | passing |
 
-## 7. Benchmark scripts — `tests/test_bench.py`
+## 8. Benchmark scripts — `tests/test_bench.py`
 
 | ID | Case | Expected | Status |
 |---|---|---|---|
 | BEN-01 | Generated dataset files, made twice | Identical, expected sizes | passing |
 | BEN-02 | Small dataset through the runner | One CSV row per file × B × mode; codec counts add up; empty file `n/a`; group ratio is Σn / ΣA | passing |
 
-## 8. Success-criteria traceability
+## 9. Success-criteria traceability
 
 | Criterion | Tests |
 |---|---|
 | S1 | ENG-01, ENG-08, CLI-01 |
 | S2 | ENG-02, ENG-04 |
 | S3 | ENG-03 |
-| S4 | HUF-10..24, LZW-10..17, ARC-02..16, ENG-09, CLI-02, CLI-03 |
+| S4 | HUF-10..24, LZW-10..17, Z-10..18, ARC-02..17, ENG-09, CLI-02, CLI-03 |
 | S5 | CLI-04, CLI-05 |
 | S6 | BEN-02; benchmark run ([methodology.md](../benchmarks/methodology.md)) |

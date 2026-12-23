@@ -94,4 +94,14 @@ Rules I follow:
 ### 2026-12-23 — M8 benchmarks
 - **AI assistance provided:** The AI wrote the dataset and benchmark scripts and their tests, chose the local files, ran the benchmark, measured memory, and wrote the results page, its findings and D29.
 - **What I reviewed, changed or decided:** I asked for the benchmarks. Review of the findings, the code and D29: _pending_.
-- **How I verified the result:** AI ran the full suite: 139/139 passed. My own review / re-run: _pending_.
+- **How I verified the result:** AI ran the full suite: 138/138 passed (first logged as 139). My own review / re-run: _pending_.
+
+### 2026-12-23 — Format v2 proposal
+- **AI assistance provided:** The AI wrote and measured the prototypes, wrote the proposal and D30, and withdrew its own earlier recommendation to improve LZW.
+- **What I reviewed, changed or decided:** I asked for the proposal. Decision on D30: _pending_.
+- **How I verified the result:** _pending_.
+
+### 2026-12-23 — M10 format version 2
+- **AI assistance provided:** The AI wrote `bitweave/lz77.py`, the version 2 changes, the tests, the v2 specification and the results page, and ran all checks.
+- **What I reviewed, changed or decided:** I approved D30 and its recommended settings. Code review: _pending_.
+- **How I verified the result:** AI ran the full suite: 155/155 passed. My own review / re-run: _pending_.

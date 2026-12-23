@@ -171,3 +171,12 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Rationale:** it runs offline and nothing has to be redistributed. SHA-256 values in the results show whether two runs used the same data.
 - **Cost:** results cannot be compared with published corpus results, and the files change with the Python version.
 - **Still open:** adding the Canterbury corpus later.
+
+### D30 — Format v2 with an LZ77 + Huffman codec
+- **Date:** 2026-12-23 · **Status:** accepted (owner, 2026-12-23) and implemented
+- **Problem:** v1 loses compression on larger blocks, probably because the LZW dictionary freezes.
+- **Proposal:** add codec 3 (LZ77 matches + Huffman) in format version 2 instead of changing LZW. Prototype archives were about 24 % smaller, against 9 % for the best LZW change. Compression would take roughly 3.5 times as long.
+- **Details and open questions:** [format-v2-proposal.md](../architecture/format-v2-proposal.md).
+- **Settled with the approval:** slower compression by default, no `--fast` option for now; LZW stays a candidate; no other format changes in version 2.
+- **Result:** ratio 2.784 at 64 KiB (target 2.6), 3 to 3.5 times the compression time (limit 5). See [results](../benchmarks/results-2026-12-23-v2.md).
+- **Current format:** [bitweave-v2.md](../architecture/bitweave-v2.md). This supersedes v1 for writing; reading v1 stays supported.

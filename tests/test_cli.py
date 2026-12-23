@@ -75,10 +75,10 @@ class TestCompressDecompress(CliCase):
                                     "--report")
         self.assertEqual(code, 0)
         rows = [line.split() for line in out.splitlines()]
-        self.assertEqual(rows[0], ["block", "original", "raw", "huffman", "lzw", "chosen"])
+        self.assertEqual(rows[0], ["block", "original", "raw", "huffman", "lzw", "lz77", "chosen"])
         _, infos = engine.compress(TEXT, 1024)
-        want = [[str(i), str(b.orig_len), *(str(b.sizes[c]) for c in (0, 1, 2)),
-                 ("raw", "huffman", "lzw")[b.codec]] for i, b in enumerate(infos)]
+        want = [[str(i), str(b.orig_len), *(str(b.sizes[c]) for c in A.VALID_CODECS),
+                 ("raw", "huffman", "lzw", "lz77")[b.codec]] for i, b in enumerate(infos)]
         self.assertEqual(rows[1:-1], want)
 
     def test_size_summary(self):
@@ -96,7 +96,7 @@ class TestInspect(CliCase):
         self.assertIn(f"{len(TEXT)} -> {len(arc)} bytes", out)
         rows = [line.split() for line in out.splitlines()]
         start = rows.index(["block", "original", "stored", "codec"]) + 1
-        want = [[str(i), str(b.orig_len), str(b.sizes[b.codec]), ("raw", "huffman", "lzw")[b.codec]]
+        want = [[str(i), str(b.orig_len), str(b.sizes[b.codec]), ("raw", "huffman", "lzw", "lz77")[b.codec]]
                 for i, b in enumerate(infos)]
         self.assertEqual(rows[start:start + len(infos)], want)
 

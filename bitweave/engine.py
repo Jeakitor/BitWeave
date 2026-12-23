@@ -3,17 +3,19 @@
 import hashlib
 from dataclasses import dataclass
 
-from bitweave import huffman, lzw
-from bitweave.archive import (CODEC_HUFFMAN, CODEC_LZW, CODEC_RAW, MAX_BLOCK_SIZE, MAX_ORIGINAL,
-                              MIN_BLOCK_SIZE, ArchiveError, SizeLimitError, block_length, pack,
+from bitweave import huffman, lz77, lzw
+from bitweave.archive import (CODEC_HUFFMAN, CODEC_LZ77, CODEC_LZW, CODEC_RAW, MAX_BLOCK_SIZE,
+                              MAX_ORIGINAL, MIN_BLOCK_SIZE, ArchiveError, SizeLimitError, block_length, pack,
                               unpack)
 
 DEFAULT_BLOCK_SIZE = 65536
 
 # codec id -> encode(block). Order matters: on equal size the earlier codec wins.
-ENCODERS = {CODEC_RAW: bytes, CODEC_HUFFMAN: huffman.encode, CODEC_LZW: lzw.encode}
+ENCODERS = {CODEC_RAW: bytes, CODEC_HUFFMAN: huffman.encode, CODEC_LZW: lzw.encode,
+            CODEC_LZ77: lz77.encode}
 # codec id -> decode(body, original block length). unpack() already checked raw body lengths.
-DECODERS = {CODEC_RAW: lambda body, m: body, CODEC_HUFFMAN: huffman.decode, CODEC_LZW: lzw.decode}
+DECODERS = {CODEC_RAW: lambda body, m: body, CODEC_HUFFMAN: huffman.decode, CODEC_LZW: lzw.decode,
+            CODEC_LZ77: lz77.decode}
 
 
 @dataclass

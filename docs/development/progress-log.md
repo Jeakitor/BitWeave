@@ -5,8 +5,8 @@
 | Item | Status |
 |---|---|
 | Project | BitWeave |
-| Architecture | v1 frozen ([bitweave-v1.md](../architecture/bitweave-v1.md)) |
-| Implementation | M8 verified (command-line tool, faster codecs, first benchmark) |
+| Architecture | v2 ([bitweave-v2.md](../architecture/bitweave-v2.md)), based on v1 ([bitweave-v1.md](../architecture/bitweave-v1.md)) |
+| Implementation | M10 verified (format version 2 with LZ77 + Huffman) |
 | Current milestone | none in progress; M7 leftovers still open |
 
 Status values: `planned` · `in progress` · `implemented` · `verified` (tests pass).
@@ -28,6 +28,7 @@ Status values: `planned` · `in progress` · `implemented` · `verified` (tests 
 | M7 | Fuzz and truncation tests | planned | | |
 | M8 | Benchmark dataset + runner | verified | 2026-12-23 | 2026-12-23 |
 | M9 | Optional: Tkinter GUI | planned (optional) | | |
+| M10 | Format version 2, LZ77 + Huffman codec | verified | 2026-12-23 | 2026-12-23 |
 
 ## Entries
 
@@ -142,9 +143,24 @@ Template:
 
 ### 2026-12-23 — M8 benchmarks
 - Done: `bench/make_dataset.py`, `bench/run_bench.py`, `tests/test_bench.py`; first full run written up in [results-2026-12-23.md](../benchmarks/results-2026-12-23.md). No change to `bitweave/`.
-- Tests run / result: 139 tests, all OK (2 new). Python 3.15.2 on Windows only.
+- Tests run / result: 138 tests, all OK (2 new). Python 3.15.2 on Windows only. *(Count corrected; first logged as 139, also in the message of commit `2128db4`.)*
 - Benchmark: 13 files × 4 block sizes × 4 modes × 5 runs in about 35 s; every run restored its file; adaptive never larger than a forced mode.
 - Main results: overall ratio 2.126 at 64 KiB; adaptive saved 15 to 19 % over the best single codec on the mixed file at 4 to 64 KiB, and nothing or almost nothing on uniform files.
 - Dataset differs from the original plan: no Canterbury corpus, because it needs a download (D29).
 - Problems found: LZW decoding (5.7 MB/s) is now slower than Huffman decoding. LZW gets worse on large blocks for some files, probably because its dictionary freezes.
+- Next: owner's choice.
+
+### 2026-12-23 — Format v2 proposal
+- Done: [format-v2-proposal.md](../architecture/format-v2-proposal.md), based on throwaway prototypes. No code or format change.
+- Tests run / result: none; no code changed.
+- Result: improving LZW was the expected fix, but LZ77 + Huffman gained more than twice as much.
+- Next: owner's decision on D30.
+
+### 2026-12-23 — M10 format version 2
+- Done: `bitweave/lz77.py`; version 2 in `archive.py`; codec 3 in the engine, CLI and benchmark; shared bitmap, code and bit-packing helpers split out of `huffman.py`; version 1 sample archives saved before any change.
+- Tests run / result: 155 tests, all OK (17 new: 15 for LZ77, one for the version rules, one for old archives). Python 3.15.2 on Windows only.
+- One-off checks (not in the suite): a separate bit-by-bit decoder written from the proposal agreed on 188 370 valid and damaged bodies; seven deliberately broken variants were each caught; the refactored Huffman decoder agreed with the committed one on 255 425 bodies; worst 1 MiB block tried took 2.4 s to compress.
+- Benchmark: [results](../benchmarks/results-2026-12-23-v2.md). Both approved targets met.
+- Problems found: one wrong test assumption, no codec defect. Compression with 1 MiB blocks needs about 133 MiB of memory.
+- Observed: LZ77 wins almost every compressible block, so Huffman and LZW now cost time and rarely help.
 - Next: owner's choice.

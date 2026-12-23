@@ -9,11 +9,11 @@ import os
 import sys
 
 from bitweave import engine
-from bitweave.archive import (CODEC_HUFFMAN, CODEC_LZW, CODEC_RAW, MAX_BLOCK_SIZE, MIN_BLOCK_SIZE,
-                              VERSION, ArchiveError, SizeLimitError, block_length,
+from bitweave.archive import (CODEC_HUFFMAN, CODEC_LZ77, CODEC_LZW, CODEC_RAW, MAX_BLOCK_SIZE,
+                              MIN_BLOCK_SIZE, ArchiveError, SizeLimitError, block_length,
                               read_archive_file, read_input_file, unpack)
 
-CODEC_NAMES = {CODEC_RAW: "raw", CODEC_HUFFMAN: "huffman", CODEC_LZW: "lzw"}
+CODEC_NAMES = {CODEC_RAW: "raw", CODEC_HUFFMAN: "huffman", CODEC_LZW: "lzw", CODEC_LZ77: "lz77"}
 
 
 def block_size(text):
@@ -80,7 +80,7 @@ def cmd_decompress(args):
 def cmd_inspect(args):
     data = read_archive_file(args.archive)
     h, blocks = unpack(data)
-    print(f"version     {VERSION}")
+    print(f"version     {h.version}")
     print(f"block size  {h.block_size}")
     print(f"blocks      {h.block_count}")
     print(f"sha-256     {h.sha256.hex()}")

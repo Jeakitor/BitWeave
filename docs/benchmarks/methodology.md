@@ -1,8 +1,8 @@
 # BitWeave — Benchmark Methodology
 
-Status: **in use**. Latest results: [results-2026-12-23.md](results-2026-12-23.md).
+Status: **in use**. Latest results: [format version 2](results-2026-12-23-v2.md). Earlier: [version 1](results-2026-12-23.md).
 
-Run from the project folder (about 35 s in total on the first machine):
+Run from the project folder (about 90 s on the first machine):
 
 ```
 py -m bench.make_dataset
@@ -40,9 +40,9 @@ All files ≤ 64 MiB; prefer small files (measure throughput first).
 
 ## 3. Modes and block sizes
 
-- Modes: adaptive, `force=0` (raw), `force=1` (Huffman), `force=2` (LZW).
+- Modes: adaptive, `force=0` (raw), `force=1` (Huffman), `force=2` (LZW), `force=3` (LZ77).
 - Block sizes: 4, 16, 64, 256 KiB. Default product setting is 64 KiB.
-- Total runs: files × 4 B × 4 modes.
+- Total runs: files × 4 B × 5 modes.
 
 ## 4. Metrics
 
@@ -82,7 +82,7 @@ n = original size, A = complete archive size in bytes (header, block headers, me
 `bench/run_bench.py` writes one CSV row per file × B × mode:
 
 ```
-file, category, sha256, n, B, mode, A, R, S, blocks, raw_blocks, huffman_blocks, lzw_blocks, encode_median_s, decode_median_s
+file, category, sha256, n, B, mode, A, R, S, blocks, raw_blocks, huffman_blocks, lzw_blocks, lz77_blocks, encode_median_s, decode_median_s
 ```
 
 It also writes `summary.md` (tables for Q1 to Q3) and `environment.txt`. All three replace the previous run and are kept out of version control (see `.gitignore`); copy final result tables into documentation when reporting.
