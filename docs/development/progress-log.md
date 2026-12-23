@@ -6,8 +6,8 @@
 |---|---|
 | Project | BitWeave |
 | Architecture | v1 frozen ([bitweave-v1.md](../architecture/bitweave-v1.md)) |
-| Implementation | M4 verified (Huffman + LZW codecs, not yet integrated) |
-| Current milestone | M5 — adaptive selection |
+| Implementation | M5 verified (adaptive engine; library only, no CLI) |
+| Current milestone | M6 — CLI |
 
 Status values: `planned` · `in progress` · `implemented` · `verified` (tests pass).
 
@@ -21,7 +21,7 @@ Status values: `planned` · `in progress` · `implemented` · `verified` (tests 
 | M3 | Huffman codec + tests | verified | 2026-11-27 | 2026-11-27 |
 | M4 | LZW codec + tests | verified | 2026-11-27 | 2026-11-27 |
 | M5a | Repository baseline (git, status fixes, `pyproject.toml`) | verified | 2026-12-23 | 2026-12-23 |
-| M5 | Adaptive selection, `BlockInfo`, `force` | planned | | |
+| M5 | Adaptive selection, `BlockInfo`, `force` | verified | 2026-12-23 | 2026-12-23 |
 | M6 | CLI (`compress`, `decompress`, `inspect`, `--report`) | planned | | |
 | M7 | Fuzz and truncation tests | planned | | |
 | M8 | Benchmark dataset + runner | planned | | |
@@ -76,3 +76,22 @@ Template:
 - Tests run / result: `py -m unittest discover tests` — 117 tests, all OK (Python 3.15.2). No code changed.
 - Problems found: M2 test split was logged wrongly (see the M2 entry). Python 3.10 support is a syntax check only, not a test run.
 - Next: M5 (adaptive selection).
+
+### 2026-12-23 — M5 adaptive selection
+- Done: `engine.py` encodes each block with raw, Huffman and LZW and keeps the smallest body (tie order raw, Huffman, LZW); `force` picks one codec; `decompress` handles all three. `archive.py`, `bitio.py`, `huffman.py`, `lzw.py` and the format are unchanged.
+- Tests run / result: `py -m unittest discover tests` — 120 tests, all OK (21 engine, was 18). Python 3.15.2 only.
+- Tests changed because they assumed raw-only output: ENG-05, ENG-09, block boundaries, `force` arguments, SHA-256 body mismatch (now forces raw so that only the digest can catch it), unbuilt codec (now a malformed codec body). New: ENG-03, ENG-06, ENG-07.
+- One-off checks (not in the suite): four deliberately broken engines (reversed ties, LZW missing, largest picked, decoders swapped) were each caught by the tests. Fuzz outcomes: 1 856 flips rejected by structure checks, 3 440 by SHA-256, 0 accepted.
+- Measured (one run each, not a benchmark), complete archive in bytes:
+
+| Input | n | B | Adaptive | Forced Huffman | Forced LZW |
+|---|---|---|---|---|---|
+| This project's Python source | 56 443 | 64 KiB | 27 730 | 34 970 | 27 730 |
+| This project's Markdown docs | 47 399 | 64 KiB | 26 572 | 31 136 | 26 572 |
+| `python.exe` | 105 696 | 4 KiB | 72 963 | 80 089 | 85 418 |
+| `python.exe` | 105 696 | 64 KiB | 83 584 | 83 814 | 100 086 |
+| Seeded random | 262 144 | 64 KiB | 262 217 | 263 385 | 372 515 |
+
+- Observed: smaller blocks helped on the mixed binary and hurt on the docs, so no block size is best for everything.
+- Problems found: no engine defect. The suite now takes about 9 s (was 1 s); ENG-09 is 6.6 s of it because flips now run real decoders.
+- Next: M6 (CLI).

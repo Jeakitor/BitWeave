@@ -1,6 +1,6 @@
 # BitWeave — Test Plan
 
-Status: in progress. BIO, HUF, LZW and ARC cases pass; some ENG cases and all CLI cases are still planned. Update the Status column as tests are written (`planned` → `implemented` → `passing`).
+Status: in progress. BIO, HUF, LZW, ARC and ENG cases pass; all CLI cases are still planned. Update the Status column as tests are written (`planned` → `implemented` → `passing`).
 
 Framework: `unittest` (standard library). Run: `py -m unittest discover tests` (Windows) or `python3 -m unittest discover tests`.
 
@@ -110,13 +110,13 @@ Inputs for ENG-01..03: sizes 0, 1, B−1, B, B+1, 3B; zeros, seeded random, text
 |---|---|---|---|
 | ENG-01 | Round trip every input | Byte-exact (S1) | passing |
 | ENG-02 | Adaptive archive size | `A ≤ n + 53 + 5·⌈n/B⌉` (S2) | passing |
-| ENG-03 | Adaptive vs `force=0/1/2` | Adaptive A ≤ each forced A (S3) | planned |
+| ENG-03 | Adaptive vs `force=0/1/2` | Adaptive A ≤ each forced A (S3); forced archives round trip | passing |
 | ENG-04 | Empty input | A = 53; block_count 0; round trip | passing |
-| ENG-05 | `BlockInfo.sizes` | Has all three candidates; chosen = min with tie order | passing (raw only; full check in M5) |
-| ENG-06 | Tie between raw and a codec | Raw chosen | planned |
-| ENG-07 | Mixed file | Codec choice varies across blocks (observed, not asserted as a goal) | planned |
+| ENG-05 | `BlockInfo.sizes` | Has all three candidates; chosen = min with tie order | passing |
+| ENG-06 | Ties: raw = LZW (3 zero bytes); Huffman = LZW (62 bytes) | Raw chosen; Huffman chosen | passing (no raw = Huffman case) |
+| ENG-07 | Input built with one block per codec | Huffman, LZW, raw chosen in that order; round trip | passing |
 | ENG-08 | 200 seeded random inputs, lengths 0..3B | Byte-exact round trip | passing |
-| ENG-09 | Byte-flip fuzz on archives < 2 KB | Each flip → ArchiveError **or** output == original; never other content, never another exception | passing (raw only: every flip rejected) |
+| ENG-09 | Byte-flip fuzz on archives < 2 KB | Each flip → ArchiveError **or** output == original; never other content, never another exception | passing (662-byte archive with all three codecs; all 5 296 flips rejected) |
 
 ## 6. CLI — manual / scripted
 

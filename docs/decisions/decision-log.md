@@ -136,3 +136,9 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Decision:** BitWeave is now developed as an open-source compression tool, not a school assessment. The IA scope limits no longer apply. Existing tested code is kept and evolved, not rewritten.
 - **Consequence:** the v1 specification stays the reference for the current format and code. Its audience and purpose wording is historical. The binary format is not changed by this decision.
 - **Still open, needs the owner:** repository location, license, minimum Python version (`pyproject.toml` proposes 3.10), long-term format policy, development-only dependencies, possible native core.
+
+### D25 — M5 engine details
+- **Date:** 2026-12-23 · **Status:** proposed
+- `force=None` (adaptive) is the default again; this ends the temporary M2 behaviour in D23.
+- With `force` set, `BlockInfo.sizes` holds only the forced codec, because the others are not run.
+- `force` must be exactly an `int` codec id; `True` and `1.0` are rejected with `ValueError`.

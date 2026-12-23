@@ -4,7 +4,7 @@ A lossless file compressor built from scratch, with its own algorithms and archi
 
 The design splits a file into independent blocks, encodes each one with a custom Huffman coder, a custom LZW coder and raw storage, and keeps the smallest complete representation. Per-block choices and costs are reported, so you can see why each codec was picked.
 
-**Not usable as a compressor yet:** the codecs work on their own, but the engine still stores blocks uncompressed and there is no command-line tool. No comparison with ZIP, gzip or 7-Zip has been run.
+**Library only for now:** the engine compresses and decompresses data from Python, but there is no command-line tool yet. No comparison with ZIP, gzip or 7-Zip has been run.
 
 ## Status
 
@@ -12,11 +12,11 @@ The design splits a file into independent blocks, encodes each one with a custom
 |---|---|
 | Bit-level I/O | done |
 | Archive format v1 (read, write, validate) | done |
-| Huffman codec | done, not connected to the engine |
-| LZW codec | done, not connected to the engine |
-| Engine | raw storage only |
-| Adaptive block selection | next (M5) |
-| Command-line tool, benchmarks, GUI | not started |
+| Huffman codec | done |
+| LZW codec | done |
+| Engine with adaptive block selection | done |
+| Command-line tool | next (M6) |
+| Benchmarks, GUI | not started |
 
 "Done" means implemented with passing tests. See [progress-log.md](docs/development/progress-log.md).
 
@@ -43,13 +43,22 @@ bitweave/bitio.py    bit-level writer/reader (MSB-first)
 bitweave/huffman.py  canonical Huffman codec
 bitweave/lzw.py      12-bit LZW codec
 bitweave/archive.py  binary format, validation, bounded file reading, errors
-bitweave/engine.py   block splitting, SHA-256 check (adaptive selection planned)
+bitweave/engine.py   block splitting, adaptive codec selection, SHA-256 check
 tests/               unittest suite
 ```
 
 Planned, not present yet: `bitweave/cli.py`, `bench/`.
 
 Archive: 53-byte header (magic, version, block size, original size, block count, SHA-256), then per block `codec | body_len | body`. Full spec: [bitweave-v1.md](docs/architecture/bitweave-v1.md).
+
+## Use from Python
+
+```python
+from bitweave.engine import compress, decompress
+
+archive, blocks = compress(data)          # data: bytes; blocks: per-block codec and candidate sizes
+assert decompress(archive) == data
+```
 
 ## Running the tests
 

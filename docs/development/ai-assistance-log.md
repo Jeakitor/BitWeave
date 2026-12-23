@@ -70,3 +70,8 @@ Rules I follow:
 - **AI assistance provided:** The AI audited the repository and proposed a roadmap (from prior knowledge, no web research), created the git repository, corrected stale status text, added `pyproject.toml`, wrote D24 from the owner's brief, and corrected its own wrong M2 test split.
 - **What I reviewed, changed or decided:** I set the new project direction and approved the baseline step. Review of these edits: _pending_.
 - **How I verified the result:** AI ran `py -m unittest discover tests`: 117/117 passed. My own review / re-run: _pending_.
+
+### 2026-12-23 — M5 adaptive selection
+- **AI assistance provided:** The AI connected the Huffman and LZW codecs to `bitweave/engine.py`, updated the raw-only tests, added ENG-03, ENG-06 and ENG-07, ran the broken-engine and real-file checks, and wrote D25.
+- **What I reviewed, changed or decided:** I approved starting M5 with the scope listed beforehand. Code review and D25 acceptance: _pending_.
+- **How I verified the result:** AI ran `py -m unittest discover tests`: 120/120 passed. My own review / re-run: _pending_.
