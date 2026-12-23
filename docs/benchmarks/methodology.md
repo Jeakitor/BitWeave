@@ -1,6 +1,13 @@
 # BitWeave — Benchmark Methodology
 
-Status: **planned**. No benchmarks run yet.
+Status: **in use**. Latest results: [results-2026-12-23.md](results-2026-12-23.md).
+
+Run from the project folder (about 35 s in total on the first machine):
+
+```
+py -m bench.make_dataset
+py -m bench.run_bench
+```
 
 ## 1. Questions
 
@@ -16,18 +23,19 @@ All files ≤ 64 MiB; prefer small files (measure throughput first).
 
 | Category | Source |
 |---|---|
-| Text | Canterbury corpus text files |
-| Source code | Canterbury corpus source files |
+| Text | Python help text and IDLE news, from the local Python installation |
+| Source code | `_pydecimal.py` and `typing.py` from the Python standard library |
 | Structured / tabular | Seeded generated CSV |
-| Uncompressed binary / image | Canterbury corpus binary files |
+| Uncompressed binary | The Python executable and the `pyexpat` library |
 | Repetitive | Seeded generated: all zeros; repeated short phrase |
 | Random (incompressible) | Seeded generated random bytes |
-| Already compressed | One PNG or JPEG |
-| Mixed | Seeded concatenation: text + random + zeros |
+| Already compressed | One PNG from IDLE |
+| Mixed | Seeded concatenation: CSV + random + zeros |
 | Empty | 0-byte file |
 
 - Generated files come from `bench/make_dataset.py` with fixed seeds, so they can be reproduced exactly.
-- Canterbury corpus: redistribution in the repository not yet decided; otherwise document download steps and file checksums.
+- Files from the Python installation differ between Python versions and systems. Compare SHA-256 values before comparing results.
+- Canterbury corpus: not used yet (D29). It needs a download, and would make results comparable with published ones.
 - Record SHA-256 of every dataset file with the results.
 
 ## 3. Modes and block sizes
@@ -77,4 +85,4 @@ n = original size, A = complete archive size in bytes (header, block headers, me
 file, category, sha256, n, B, mode, A, R, S, blocks, raw_blocks, huffman_blocks, lzw_blocks, encode_median_s, decode_median_s
 ```
 
-Generated CSVs are kept out of version control (see `.gitignore`); copy final result tables into documentation when reporting.
+It also writes `summary.md` (tables for Q1 to Q3) and `environment.txt`. All three replace the previous run and are kept out of version control (see `.gitignore`); copy final result tables into documentation when reporting.

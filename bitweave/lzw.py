@@ -4,8 +4,10 @@ Body = 12-bit codes packed MSB-first, final byte zero-padded (0 or 4 pad bits).
 No CLEAR or END codes; the block's original length tells the decoder when to stop.
 """
 
+import struct
+
 from bitweave.archive import ArchiveError
-from bitweave.bitio import BitReader, BitWriter
+from bitweave.bitio import BitReader
 
 CODE_WIDTH = 12
 MAX_ENTRIES = 1 << CODE_WIDTH  # 4096
@@ -35,10 +37,13 @@ def encode_codes(data):
 
 
 def encode(data):
-    w = BitWriter()
-    for code in encode_codes(data):
-        w.write(code, CODE_WIDTH)
-    return w.getvalue()
+    codes = encode_codes(data)
+    # 12 bits = 3 hex digits. Pack each code as 16 bits ("0xyz" in hex) and drop the leading zeros.
+    digits = bytearray(struct.pack(f">{len(codes)}H", *codes).hex(), "ascii")
+    del digits[::4]
+    if len(codes) % 2:
+        digits += b"0"  # zero padding to a whole byte
+    return bytes.fromhex(digits.decode())
 
 
 def max_body_len(out_len):

@@ -9,13 +9,14 @@ Body layout: bitmap[32] | lengths[k] | payload_bit_count u32 LE | payload
 import heapq
 import struct
 from collections import Counter
+from itertools import chain, repeat
 
 from bitweave.archive import ArchiveError
-from bitweave.bitio import BitReader, BitWriter
 
 BITMAP_SIZE = 32
 COUNT_SIZE = 4
 MAX_CODE_LENGTH = 32
+LOOKUP_BITS = 11  # codes up to this length are decoded with one table lookup
 
 
 # ---------- code construction ----------
@@ -80,10 +81,12 @@ def encode(data):
         bitmap[s >> 3] |= 0x80 >> (s & 7)
     length_bytes = bytes(lengths[s] for s in sorted(lengths))
 
-    w = BitWriter()
-    for b in data:
-        w.write(*codes[b])
-    return bytes(bitmap) + length_bytes + struct.pack("<I", w.bit_count()) + w.getvalue()
+    # Join the codes as text and convert once: about 5x faster than one BitWriter call per symbol.
+    text = {s: format(code, f"0{L}b") for s, (code, L) in codes.items()}
+    bits = "".join(map(text.__getitem__, data))
+    pad = -len(bits) % 8
+    payload = (int(bits, 2) << pad).to_bytes((len(bits) + pad) // 8, "big")
+    return bytes(bitmap) + length_bytes + struct.pack("<I", len(bits)) + payload
 
 
 # ---------- decoding ----------
@@ -139,6 +142,20 @@ def _match(tables, code, L):
     return None
 
 
+def _lookup_table(ordered, count, width):
+    """Entry i = (symbol, code length) for the code that starts the width-bit value i.
+
+    Canonical codes ascend in (length, symbol) order, so the entries can simply be appended.
+    (0, 0) marks a prefix of a longer code, or of no code at all.
+    """
+    table = []
+    symbols = iter(ordered)
+    for L in range(1, width + 1):
+        for _ in range(count[L]):
+            table += [(next(symbols), L)] * (1 << (width - L))
+    return table + [(0, 0)] * ((1 << width) - len(table))
+
+
 def decode(body, out_len):
     if type(out_len) is not int or out_len < 1:
         raise ValueError("out_len must be a positive int")
@@ -151,18 +168,31 @@ def decode(body, out_len):
         raise ArchiveError("non-zero Huffman padding bits")
 
     tables = _decode_tables(symbols, lengths)
-    reader = BitReader(payload, bit_count)  # overrun -> ArchiveError (too few bits)
+    count, _, _, ordered = tables
+    width = min(max_len, LOOKUP_BITS)
+    mask = (1 << width) - 1
+    table = _lookup_table(ordered, count, width)
+
+    # Peeking may run past the payload, so it continues with zeros; the total is checked at the end.
+    padded = payload + bytes(-len(payload) % 8)
+    words = chain(struct.unpack(f">{len(padded) // 8}Q", padded), repeat(0))
+    acc = avail = used = 0  # the low `avail` bits of acc are the next unread bits
     out = bytearray()
     for _ in range(out_len):
-        code = 0
-        for L in range(1, max_len + 1):
-            code = (code << 1) | reader.read(1)
-            sym = _match(tables, code, L)
-            if sym is not None:
-                out.append(sym)
-                break
-        else:
-            raise ArchiveError("invalid Huffman code")  # guard; unreachable for a complete code
-    if reader.bits_left():
-        raise ArchiveError(f"{reader.bits_left()} unused Huffman payload bits")
+        if avail < MAX_CODE_LENGTH:
+            acc = (acc & ((1 << avail) - 1)) << 64 | next(words)
+            avail += 64
+        sym, L = table[acc >> (avail - width) & mask]
+        if not L:
+            for L in range(width + 1, max_len + 1):
+                sym = _match(tables, acc >> (avail - L) & ((1 << L) - 1), L)
+                if sym is not None:
+                    break
+            else:
+                raise ArchiveError("invalid Huffman code")  # single-symbol block with a 1 bit
+        out.append(sym)
+        avail -= L
+        used += L
+    if used != bit_count:
+        raise ArchiveError(f"Huffman codes use {used} bits, but {bit_count} were declared")
     return bytes(out)

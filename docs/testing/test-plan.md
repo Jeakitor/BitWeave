@@ -1,6 +1,6 @@
 # BitWeave — Test Plan
 
-Status: in progress. BIO, HUF, LZW, ARC and ENG cases pass; all CLI cases are still planned. Update the Status column as tests are written (`planned` → `implemented` → `passing`).
+Status: in progress. All listed cases pass. Update the Status column as tests are written (`planned` → `implemented` → `passing`).
 
 Framework: `unittest` (standard library). Run: `py -m unittest discover tests` (Windows) or `python3 -m unittest discover tests`.
 
@@ -34,6 +34,7 @@ Notation: m = block length, n = original size, B = block size. "→ ArchiveError
 | HUF-05 | Equal frequencies, run twice | Identical output both runs | passing |
 | HUF-06 | Canonical codes for known lengths | Codes match hand-computed table | passing |
 | HUF-07 | Max length on 1 MiB adversarial (Fibonacci) frequencies | Every L ≤ 32 | passing |
+| HUF-08 | `encode` vs one `BitWriter` call per symbol, every padding width | Identical bytes and bit count | passing |
 
 ### Decoder rejection (all → ArchiveError)
 
@@ -54,6 +55,7 @@ Notation: m = block length, n = original size, B = block size. "→ ArchiveError
 | HUF-22 | Bits exhausted before m symbols | passing |
 | HUF-23 | Non-zero padding bit | passing |
 | HUF-24 | Code below `first_code[L]` (hand-built table) not accepted | passing |
+| HUF-25 | Table decoder vs the spec's bit-by-bit decoder: code lengths 1..32, skewed data, bit flips | Same output or both reject | passing |
 
 ## 3. LZW — `tests/test_lzw.py`
 
@@ -67,6 +69,7 @@ Notation: m = block length, n = original size, B = block size. "→ ArchiveError
 | LZW-04 | 64 KiB seeded random | Round trip; dictionary reaches 4096 | passing |
 | LZW-05 | Long text after dictionary full | Round trip (freeze behaviour) | passing |
 | LZW-06 | Odd and even code counts | Padding 4 and 0 bits respectively | passing |
+| LZW-07 | `encode` vs one `BitWriter` call per code | Identical bytes | passing |
 
 ### Decoder rejection (all → ArchiveError)
 
@@ -118,17 +121,27 @@ Inputs for ENG-01..03: sizes 0, 1, B−1, B, B+1, 3B; zeros, seeded random, text
 | ENG-08 | 200 seeded random inputs, lengths 0..3B | Byte-exact round trip | passing |
 | ENG-09 | Byte-flip fuzz on archives < 2 KB | Each flip → ArchiveError **or** output == original; never other content, never another exception | passing (662-byte archive with all three codecs; all 5 296 flips rejected) |
 
-## 6. CLI — manual / scripted
+## 6. CLI — `tests/test_cli.py`
 
 | ID | Case | Expected | Status |
 |---|---|---|---|
-| CLI-01 | `compress` then `decompress` | Output file identical to input | planned |
-| CLI-02 | `decompress` corrupted archive | Error message, non-zero exit, no output file left | planned |
-| CLI-03 | `compress` file > 64 MiB | Size-limit message, distinct exit code | planned |
-| CLI-04 | `inspect` | Per-block codec, body length, original length | planned |
-| CLI-05 | `compress --report` | Per-block candidate sizes for all three codecs | planned |
+| CLI-01 | `compress` then `decompress` | Output file identical to input | passing |
+| CLI-02 | `decompress` corrupted archive | Error message, non-zero exit, no output file left; an existing output is unchanged | passing |
+| CLI-03 | `compress` file > 64 MiB | Size-limit message, distinct exit code | passing |
+| CLI-04 | `inspect` | Per-block codec, body length, original length | passing |
+| CLI-05 | `compress --report` | Per-block candidate sizes for all three codecs | passing |
+| CLI-06 | Output already exists | Refused without `--overwrite`, file unchanged | passing |
+| CLI-07 | Write fails or is interrupted | No partial output, no temp file, old output unchanged | passing |
+| CLI-08 | Missing input, folder as output, missing output folder, bad arguments | Exit 1 (paths) or 2 (arguments), no traceback | passing |
 
-## 7. Success-criteria traceability
+## 7. Benchmark scripts — `tests/test_bench.py`
+
+| ID | Case | Expected | Status |
+|---|---|---|---|
+| BEN-01 | Generated dataset files, made twice | Identical, expected sizes | passing |
+| BEN-02 | Small dataset through the runner | One CSV row per file × B × mode; codec counts add up; empty file `n/a`; group ratio is Σn / ΣA | passing |
+
+## 8. Success-criteria traceability
 
 | Criterion | Tests |
 |---|---|
@@ -137,4 +150,4 @@ Inputs for ENG-01..03: sizes 0, 1, B−1, B, B+1, 3B; zeros, seeded random, text
 | S3 | ENG-03 |
 | S4 | HUF-10..24, LZW-10..17, ARC-02..16, ENG-09, CLI-02, CLI-03 |
 | S5 | CLI-04, CLI-05 |
-| S6 | Benchmark run ([methodology.md](../benchmarks/methodology.md)) |
+| S6 | BEN-02; benchmark run ([methodology.md](../benchmarks/methodology.md)) |

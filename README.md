@@ -4,7 +4,7 @@ A lossless file compressor built from scratch, with its own algorithms and archi
 
 The design splits a file into independent blocks, encodes each one with a custom Huffman coder, a custom LZW coder and raw storage, and keeps the smallest complete representation. Per-block choices and costs are reported, so you can see why each codec was picked.
 
-**Library only for now:** the engine compresses and decompresses data from Python, but there is no command-line tool yet. No comparison with ZIP, gzip or 7-Zip has been run.
+**Early version:** the command-line tool works, but it is pure Python, so large files take a while, and it has to be run from the project folder. No comparison with ZIP, gzip or 7-Zip has been run.
 
 ## Status
 
@@ -15,8 +15,9 @@ The design splits a file into independent blocks, encodes each one with a custom
 | Huffman codec | done |
 | LZW codec | done |
 | Engine with adaptive block selection | done |
-| Command-line tool | next (M6) |
-| Benchmarks, GUI | not started |
+| Command-line tool | done |
+| Benchmarks | first run done ([results](docs/benchmarks/results-2026-12-23.md)) |
+| GUI | not started |
 
 "Done" means implemented with passing tests. See [progress-log.md](docs/development/progress-log.md).
 
@@ -44,12 +45,40 @@ bitweave/huffman.py  canonical Huffman codec
 bitweave/lzw.py      12-bit LZW codec
 bitweave/archive.py  binary format, validation, bounded file reading, errors
 bitweave/engine.py   block splitting, adaptive codec selection, SHA-256 check
+bitweave/cli.py      command-line tool
+bench/               benchmark dataset and runner
 tests/               unittest suite
 ```
 
-Planned, not present yet: `bitweave/cli.py`, `bench/`.
-
 Archive: 53-byte header (magic, version, block size, original size, block count, SHA-256), then per block `codec | body_len | body`. Full spec: [bitweave-v1.md](docs/architecture/bitweave-v1.md).
+
+## Commands
+
+Run from the project folder (`py` on Windows, `python3` on Linux / macOS):
+
+```
+py -m bitweave.cli compress   INPUT OUTPUT [--block-size BYTES] [--report] [--overwrite]
+py -m bitweave.cli decompress ARCHIVE OUTPUT [--overwrite]
+py -m bitweave.cli inspect    ARCHIVE
+```
+
+- An existing output file is left alone unless `--overwrite` is given.
+- `--report` shows the size every codec reached for each block.
+- `inspect` shows the layout only. Use `decompress` to check that an archive is intact.
+- Only file contents are stored: no file name, date or permissions.
+
+Exit codes: 0 success, 1 file or system error, 2 bad arguments, 3 malformed or damaged archive, 4 size limit exceeded.
+
+## Results so far
+
+First run, 13 small files, 64 KiB blocks, one machine:
+
+- Text, source code and tables: about 1.9 to 3.1 times smaller.
+- Program files: about 1.3 times smaller.
+- Random or already compressed data: not reduced, grows by less than 100 bytes.
+- Compress about 7 MB/s, decompress about 11 MB/s.
+
+Choosing a codec per block helped most on a file with mixed content (15 % smaller than the best single codec). On uniform files it only matched the best single codec. Details and limits: [results](docs/benchmarks/results-2026-12-23.md).
 
 ## Use from Python
 
@@ -65,14 +94,6 @@ assert decompress(archive) == data
 ```
 py -m unittest discover tests        # Windows
 python3 -m unittest discover tests   # Linux / macOS
-```
-
-## Planned commands (do not exist yet)
-
-```
-python -m bitweave.cli compress   INPUT OUTPUT [--block-size BYTES] [--report]
-python -m bitweave.cli decompress ARCHIVE OUTPUT
-python -m bitweave.cli inspect    ARCHIVE
 ```
 
 ## Requirements

@@ -75,3 +75,23 @@ Rules I follow:
 - **AI assistance provided:** The AI connected the Huffman and LZW codecs to `bitweave/engine.py`, updated the raw-only tests, added ENG-03, ENG-06 and ENG-07, ran the broken-engine and real-file checks, and wrote D25.
 - **What I reviewed, changed or decided:** I approved starting M5 with the scope listed beforehand. Code review and D25 acceptance: _pending_.
 - **How I verified the result:** AI ran `py -m unittest discover tests`: 120/120 passed. My own review / re-run: _pending_.
+
+### 2026-12-23 — M6 command-line tool
+- **AI assistance provided:** The AI wrote `bitweave/cli.py` and `tests/test_cli.py` (13 tests), ran the real-file checks, updated the README and test plan, and wrote D26.
+- **What I reviewed, changed or decided:** I approved the M5 commit and asked for M6 to start. Code review and D26 acceptance: _pending_.
+- **How I verified the result:** AI ran the full suite: 133/133 passed. My own review / re-run: _pending_.
+
+### 2026-12-23 — M6a faster Huffman decoding
+- **AI assistance provided:** The AI profiled the decoder, replaced the bit-by-bit loop with a lookup table, added HUF-25, compared old and new decoders on random and damaged input, and wrote D27.
+- **What I reviewed, changed or decided:** I chose this step over starting M7. Code review and D27 acceptance: _pending_.
+- **How I verified the result:** AI ran the full suite: 134/134 passed. My own review / re-run: _pending_.
+
+### 2026-12-23 — M6b faster encoding
+- **AI assistance provided:** The AI profiled compression, rewrote the bit packing in both encoders, added HUF-08 and LZW-07, compared old and new output, and wrote D28.
+- **What I reviewed, changed or decided:** I chose this step. Code review and D28 acceptance: _pending_.
+- **How I verified the result:** AI ran the full suite: 136/136 passed. My own review / re-run: _pending_.
+
+### 2026-12-23 — M8 benchmarks
+- **AI assistance provided:** The AI wrote the dataset and benchmark scripts and their tests, chose the local files, ran the benchmark, measured memory, and wrote the results page, its findings and D29.
+- **What I reviewed, changed or decided:** I asked for the benchmarks. Review of the findings, the code and D29: _pending_.
+- **How I verified the result:** AI ran the full suite: 139/139 passed. My own review / re-run: _pending_.

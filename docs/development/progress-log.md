@@ -6,8 +6,8 @@
 |---|---|
 | Project | BitWeave |
 | Architecture | v1 frozen ([bitweave-v1.md](../architecture/bitweave-v1.md)) |
-| Implementation | M5 verified (adaptive engine; library only, no CLI) |
-| Current milestone | M6 — CLI |
+| Implementation | M8 verified (command-line tool, faster codecs, first benchmark) |
+| Current milestone | none in progress; M7 leftovers still open |
 
 Status values: `planned` · `in progress` · `implemented` · `verified` (tests pass).
 
@@ -22,9 +22,11 @@ Status values: `planned` · `in progress` · `implemented` · `verified` (tests 
 | M4 | LZW codec + tests | verified | 2026-11-27 | 2026-11-27 |
 | M5a | Repository baseline (git, status fixes, `pyproject.toml`) | verified | 2026-12-23 | 2026-12-23 |
 | M5 | Adaptive selection, `BlockInfo`, `force` | verified | 2026-12-23 | 2026-12-23 |
-| M6 | CLI (`compress`, `decompress`, `inspect`, `--report`) | planned | | |
+| M6 | CLI (`compress`, `decompress`, `inspect`, `--report`) | verified | 2026-12-23 | 2026-12-23 |
+| M6a | Table-driven Huffman decoding | verified | 2026-12-23 | 2026-12-23 |
+| M6b | Faster Huffman and LZW encoding | verified | 2026-12-23 | 2026-12-23 |
 | M7 | Fuzz and truncation tests | planned | | |
-| M8 | Benchmark dataset + runner | planned | | |
+| M8 | Benchmark dataset + runner | verified | 2026-12-23 | 2026-12-23 |
 | M9 | Optional: Tkinter GUI | planned (optional) | | |
 
 ## Entries
@@ -95,3 +97,54 @@ Template:
 - Observed: smaller blocks helped on the mixed binary and hurt on the docs, so no block size is best for everything.
 - Problems found: no engine defect. The suite now takes about 9 s (was 1 s); ENG-09 is 6.6 s of it because flips now run real decoders.
 - Next: M6 (CLI).
+
+### 2026-12-23 — M6 command-line tool
+- Done: `bitweave/cli.py` (`compress`, `decompress`, `inspect`, `--block-size`, `--report`, `--overwrite`, exit codes 0–4, temp file + rename); `tests/test_cli.py`. No other source file and no format change.
+- Tests run / result: 133 tests, all OK (13 CLI), run as six test files in parallel. Python 3.15.2 on Windows only.
+- Real-file check: `python.exe`, the architecture document and a 16 MiB mixed file all came back byte-identical through the commands.
+- Measured (one run, with the test suite running at the same time, so slower than normal): 16 MiB, compress 11.5 s, decompress 30.9 s.
+- Problems found: decompression is slow when blocks use Huffman (1 bit at a time). At this rate a 64 MiB file would take about 2 minutes; that size was not run.
+- Not done: installing with `pip` and a short `bitweave` command.
+- Next: M7. Its core (every-prefix truncation, bit flips) already exists in the codec, archive and engine tests, so check what is left before adding more.
+
+### 2026-12-23 — M6a faster Huffman decoding
+- Done: `huffman.decode` looks up 11 bits at a time instead of reading one bit per call; longer codes use the existing range check. Encoder, body format and validation rules unchanged. The bit-by-bit decoder now lives in `tests/test_huffman.py` as a reference.
+- Tests run / result: 134 tests, all OK (32 Huffman). Python 3.15.2 on Windows only.
+- One-off checks (not in the suite): 383 725 valid and damaged bodies gave the same result as the committed decoder (36 515 accepted, 347 210 rejected). Five deliberately broken variants were each caught by the tests.
+- Measured (median of 5, 64 KiB blocks, nothing else running):
+
+| Input | Before | After |
+|---|---|---|
+| `python.exe` | 0.38 MB/s | 8.7 MB/s |
+| Architecture document (repeated) | 0.49 MB/s | 8.3 MB/s |
+| Seeded random | 0.33 MB/s | 9.9 MB/s |
+
+- 16 MiB mixed file, engine only, one run: compress 9.3 s, decompress 1.4 s. The M6 figure (30.9 s) was taken through the CLI with tests running, so the two are not directly comparable.
+- Table widths of 9 to 12 bits were within measurement noise of each other; 11 kept.
+- Problems found: none. Compression is now the slow side: every block is encoded by all codecs.
+- Next: owner's choice of M7, faster encoding, or M8 benchmarks.
+
+### 2026-12-23 — M6b faster encoding
+- Done: `huffman.encode` and `lzw.encode` pack a whole block at once instead of calling `BitWriter` per symbol. Output bytes, selection rule and format unchanged.
+- Tests run / result: 136 tests, all OK (33 Huffman, 21 LZW). Python 3.15.2 on Windows only.
+- One-off checks (not in the suite): 32 814 blocks, plus three 1 MiB blocks, gave bytes identical to the committed encoders. The 16 MiB archive is identical too.
+- Measured (median of 9, 64 KiB blocks, nothing else running):
+
+| Input | Huffman | LZW | Adaptive compress |
+|---|---|---|---|
+| `python.exe` | 20.9 → 4.3 ms | 16.4 → 5.1 ms | 1.87 → 6.83 MB/s |
+| Architecture document (repeated) | 19.9 → 4.0 ms | 9.8 → 5.2 ms | 2.24 → 6.99 MB/s |
+| Seeded random | 18.7 → 3.5 ms | 19.7 → 5.2 ms | 1.70 → 7.18 MB/s |
+
+- 16 MiB mixed file, engine only, one run each: compress 9.3 → 2.2 s; decompress 1.4 s.
+- Problems found: none. Memory not measured: Huffman now holds a block's bits as text, about one byte per output bit, while it encodes that block.
+- Next: M7 or M8, owner's choice.
+
+### 2026-12-23 — M8 benchmarks
+- Done: `bench/make_dataset.py`, `bench/run_bench.py`, `tests/test_bench.py`; first full run written up in [results-2026-12-23.md](../benchmarks/results-2026-12-23.md). No change to `bitweave/`.
+- Tests run / result: 139 tests, all OK (2 new). Python 3.15.2 on Windows only.
+- Benchmark: 13 files × 4 block sizes × 4 modes × 5 runs in about 35 s; every run restored its file; adaptive never larger than a forced mode.
+- Main results: overall ratio 2.126 at 64 KiB; adaptive saved 15 to 19 % over the best single codec on the mixed file at 4 to 64 KiB, and nothing or almost nothing on uniform files.
+- Dataset differs from the original plan: no Canterbury corpus, because it needs a download (D29).
+- Problems found: LZW decoding (5.7 MB/s) is now slower than Huffman decoding. LZW gets worse on large blocks for some files, probably because its dictionary freezes.
+- Next: owner's choice.

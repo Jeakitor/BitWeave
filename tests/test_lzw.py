@@ -77,6 +77,12 @@ class TestEncode(unittest.TestCase):
             data = bytes(rng.randrange(alphabet) for _ in range(rng.randrange(1, 3000)))
             self.assertEqual(L.decode(L.encode(data), len(data)), data)
 
+    def test_encode_matches_bitwriter(self):
+        rng = random.Random(31)
+        for n in (1, 2, 3, 4, 255, 1024, 9000):  # odd and even code counts
+            for data in (rng.randbytes(n), bytes(n)):
+                self.assertEqual(L.encode(data), pack(L.encode_codes(data)))
+
     def test_programmer_errors(self):
         with self.assertRaises(ValueError):
             L.encode(b"")

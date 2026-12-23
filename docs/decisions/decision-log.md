@@ -142,3 +142,32 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - `force=None` (adaptive) is the default again; this ends the temporary M2 behaviour in D23.
 - With `force` set, `BlockInfo.sizes` holds only the forced codec, because the others are not run.
 - `force` must be exactly an `int` codec id; `True` and `1.0` are rejected with `ValueError`.
+
+### D26 — CLI behaviour (M6)
+- **Date:** 2026-12-23 · **Status:** proposed
+- **No silent overwrite:** an existing output is refused unless `--overwrite` is given. The v1 workflow (D17) only said `os.replace`, which would destroy the old file without warning. Folders and other non-regular files are always refused.
+- **Exit codes:** 0 success, 1 file or system error, 2 bad arguments, 3 `ArchiveError`, 4 `SizeLimitError`.
+- **Temp file:** `OUTPUT.<pid>.tmp` in the target folder, created exclusively, so the output gets normal file permissions.
+- **`inspect`** says that it did not check block contents, because a damaged archive can still have a valid layout.
+- **Known limit:** a file created at the output path after the first check is still replaced.
+
+### D27 — Table-driven Huffman decoding
+- **Date:** 2026-12-23 · **Status:** proposed
+- **Problem:** the decode loop in the v1 specification (section 9.1) makes a function call per bit: 0.3 to 0.5 MB/s.
+- **Decision:** look up the next 11 bits in a table giving symbol and code length; codes longer than 11 bits use the two-sided range check (D08). This changes the method only. The body format and the set of accepted bodies stay the same.
+- **Overrun check moved:** bits past the end of the payload read as zero, and the total bit count is compared with `payload_bit_count` after the last symbol. Work stays bounded by the block length.
+- **Alternative not taken:** table entries holding several symbols. Probably faster on text, but larger tables and more code.
+
+### D28 — Whole-block bit packing in the encoders
+- **Date:** 2026-12-23 · **Status:** proposed
+- **Problem:** one `BitWriter.write` call per symbol took most of the compression time.
+- **Decision:** Huffman joins its codes as text and converts them once with `int(bits, 2)`; LZW packs codes as 16-bit values in hex and drops the unused digit. The bytes produced are the same as before.
+- **Cost:** more temporary memory per block, about one byte per output bit for Huffman.
+- **Consequence:** `BitWriter` is no longer used by the package itself. It stays as the simple reference that the tests compare against. `BitReader` is still used by the LZW decoder.
+
+### D29 — Benchmark dataset without downloads
+- **Date:** 2026-12-23 · **Status:** proposed
+- **Decision:** the first dataset uses seeded generated files plus files from the local Python installation, instead of the Canterbury corpus named in the methodology.
+- **Rationale:** it runs offline and nothing has to be redistributed. SHA-256 values in the results show whether two runs used the same data.
+- **Cost:** results cannot be compared with published corpus results, and the files change with the Python version.
+- **Still open:** adding the Canterbury corpus later.

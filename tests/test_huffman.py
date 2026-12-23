@@ -4,6 +4,7 @@ import unittest
 
 from bitweave import huffman as H
 from bitweave.archive import ArchiveError
+from bitweave.bitio import BitReader, BitWriter
 
 ABRA = b"ABRACADABRA"
 
@@ -17,6 +18,30 @@ def body_parts(body):
 
 def build(bitmap, lengths, bits, payload):
     return bytes(bitmap) + bytes(lengths) + struct.pack("<I", bits) + bytes(payload)
+
+
+def reference_decode(body, out_len):
+    """The spec's bit-by-bit decoder: slow but simple. Returns None where decode() must reject."""
+    try:
+        symbols, lengths, bit_count, payload = H._parse_metadata(body)
+        if len(payload) * 8 > bit_count and payload[-1] & ((1 << (len(payload) * 8 - bit_count)) - 1):
+            return None
+        tables = H._decode_tables(symbols, lengths)
+        reader = BitReader(payload, bit_count)
+        out = bytearray()
+        while len(out) < out_len:
+            code = 0
+            for L in range(1, max(lengths) + 1):
+                code = code << 1 | reader.read(1)
+                sym = H._match(tables, code, L)
+                if sym is not None:
+                    out.append(sym)
+                    break
+            else:
+                return None
+        return bytes(out) if reader.bits_left() == 0 else None
+    except ArchiveError:
+        return None
 
 
 class TestConstruction(unittest.TestCase):
@@ -107,6 +132,18 @@ class TestRoundTrip(unittest.TestCase):
             data = bytes(rng.randrange(alphabet) for _ in range(rng.randrange(1, 2000)))
             self.assertEqual(H.decode(H.encode(data), len(data)), data)
 
+    def test_encode_matches_bitwriter(self):
+        rng = random.Random(31)
+        for n in [*range(1, 20), 1000]:  # every padding width
+            for k in (1, 3, 256):
+                data = bytes(rng.randrange(k) for _ in range(n))
+                codes = H.canonical_codes(H.code_lengths(data))
+                w = BitWriter()
+                for b in data:
+                    w.write(*codes[b])
+                _, _, bits, payload = body_parts(H.encode(data))
+                self.assertEqual((bits, bytes(payload)), (w.bit_count(), w.getvalue()))
+
     def test_programmer_errors(self):
         with self.assertRaises(ValueError):
             H.encode(b"")
@@ -196,6 +233,39 @@ class TestRejection(unittest.TestCase):
         self.assertEqual(H._match(tables, 0b10, 2), 66)
         self.assertEqual(H._match(tables, 0b11, 2), 67)
         self.assertIsNone(H._match(tables, 0b100, 2))
+
+    def test_lookup_decoder_matches_reference(self):
+        rng = random.Random(21)
+        # code lengths 1, 2, ..., 31, 32, 32: every length the format allows
+        lengths = {s: min(s + 1, 32) for s in range(33)}
+        codes = H.canonical_codes(lengths)
+        data = bytes(range(33)) + rng.randbytes(200).translate(bytes(i % 33 for i in range(256)))
+        w = BitWriter()
+        for b in data:
+            w.write(*codes[b])
+        deep = build(b"\xff\xff\xff\xff\x80" + bytes(27), bytes(lengths.values()),
+                     w.bit_count(), w.getvalue())
+        self.assertEqual(H.decode(deep, len(data)), data)
+
+        cases = [(deep, len(data))]
+        for k in (1, 2, 5, 40, 256):
+            block = bytes(int(rng.random() ** 4 * k) for _ in range(300))  # skewed
+            cases.append((H.encode(block), len(block)))
+        accepted = rejected = 0
+        for body, n in cases:
+            self.assertEqual(H.decode(body, n), reference_decode(body, n))
+            for _ in range(150):
+                bad = bytearray(body)
+                bad[rng.randrange(len(bad))] ^= 1 << rng.randrange(8)
+                want = reference_decode(bytes(bad), n)
+                try:
+                    got = H.decode(bytes(bad), n)
+                except ArchiveError:
+                    got = None
+                self.assertEqual(got, want)
+                accepted += want is not None
+                rejected += want is None
+        self.assertGreater(min(accepted, rejected), 50)  # both outcomes are really exercised
 
     def test_bit_flip_fuzz_only_archive_error(self):
         body = H.encode(b"mississippi river banks")
