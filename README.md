@@ -1,20 +1,24 @@
 # BitWeave
 
-A transparent workbench for investigating lossless compression.
+A lossless file compressor built from scratch, with its own algorithms and archive format (`.bwv`).
 
-BitWeave splits a file into independent blocks. It encodes each block with a custom Huffman coder, a custom LZW coder and raw storage, then keeps the smallest complete representation. It shows the per-block choices and costs, so a learner can see how data patterns, block size and metadata overhead affect compression.
+The design splits a file into independent blocks, encodes each one with a custom Huffman coder, a custom LZW coder and raw storage, and keeps the smallest complete representation. Per-block choices and costs are reported, so you can see why each codec was picked.
 
-BitWeave does not aim to beat ZIP, 7-Zip or other established formats.
+**Not usable as a compressor yet:** the codecs work on their own, but the engine still stores blocks uncompressed and there is no command-line tool. No comparison with ZIP, gzip or 7-Zip has been run.
 
 ## Status
 
 | Item | Status |
 |---|---|
-| Architecture | v1 frozen |
-| Implementation | **not started** |
-| Current milestone | documentation and repository setup |
+| Bit-level I/O | done |
+| Archive format v1 (read, write, validate) | done |
+| Huffman codec | done, not connected to the engine |
+| LZW codec | done, not connected to the engine |
+| Engine | raw storage only |
+| Adaptive block selection | next (M5) |
+| Command-line tool, benchmarks, GUI | not started |
 
-Everything below describes the **planned** design. See [progress-log.md](docs/development/progress-log.md).
+"Done" means implemented with passing tests. See [progress-log.md](docs/development/progress-log.md).
 
 ## Goals
 
@@ -24,7 +28,7 @@ Everything below describes the **planned** design. See [progress-log.md](docs/de
 - Reject malformed archives safely.
 - Measure how data type and block size affect results.
 
-## Algorithms (planned)
+## Algorithms
 
 | Codec | Summary |
 |---|---|
@@ -39,26 +43,32 @@ bitweave/bitio.py    bit-level writer/reader (MSB-first)
 bitweave/huffman.py  canonical Huffman codec
 bitweave/lzw.py      12-bit LZW codec
 bitweave/archive.py  binary format, validation, bounded file reading, errors
-bitweave/engine.py   block splitting and adaptive selection
-bitweave/cli.py      command-line interface
-bench/               dataset generation and benchmark runner
+bitweave/engine.py   block splitting, SHA-256 check (adaptive selection planned)
 tests/               unittest suite
 ```
 
+Planned, not present yet: `bitweave/cli.py`, `bench/`.
+
 Archive: 53-byte header (magic, version, block size, original size, block count, SHA-256), then per block `codec | body_len | body`. Full spec: [bitweave-v1.md](docs/architecture/bitweave-v1.md).
 
-## Planned commands
+## Running the tests
+
+```
+py -m unittest discover tests        # Windows
+python3 -m unittest discover tests   # Linux / macOS
+```
+
+## Planned commands (do not exist yet)
 
 ```
 python -m bitweave.cli compress   INPUT OUTPUT [--block-size BYTES] [--report]
 python -m bitweave.cli decompress ARCHIVE OUTPUT
 python -m bitweave.cli inspect    ARCHIVE
-python -m unittest discover tests
 ```
 
 ## Requirements
 
-Python 3 standard library only. Maximum supported input: 64 MiB.
+Python 3.10 or newer (tested on 3.15 only), standard library only. Maximum supported input: 64 MiB.
 
 ## Documentation
 

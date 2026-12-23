@@ -1,7 +1,8 @@
 # BitWeave v1 — Architecture Specification
 
 Status: **FROZEN (v1)** — 2026-11-27
-Implementation status: **not started**. Everything below is *planned*; nothing is implemented or verified yet.
+Implementation status: see [progress-log.md](../development/progress-log.md). This document describes the design, not what is built.
+The audience and purpose wording in section 1 predates the change of direction recorded in D24.
 
 Changes to this document after freezing must be recorded in [decision-log.md](../decisions/decision-log.md).
 

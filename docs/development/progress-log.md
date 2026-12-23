@@ -20,6 +20,7 @@ Status values: `planned` · `in progress` · `implemented` · `verified` (tests 
 | M2 | Archive format + engine (raw only) + SHA-256 + size limits + file I/O | verified | 2026-11-27 | 2026-11-27 |
 | M3 | Huffman codec + tests | verified | 2026-11-27 | 2026-11-27 |
 | M4 | LZW codec + tests | verified | 2026-11-27 | 2026-11-27 |
+| M5a | Repository baseline (git, status fixes, `pyproject.toml`) | verified | 2026-12-23 | 2026-12-23 |
 | M5 | Adaptive selection, `BlockInfo`, `force` | planned | | |
 | M6 | CLI (`compress`, `decompress`, `inspect`, `--report`) | planned | | |
 | M7 | Fuzz and truncation tests | planned | | |
@@ -52,7 +53,7 @@ Template:
 
 ### 2026-11-27 — M2
 - Done: `bitweave/archive.py` (header, block records, `parse_header`, `max_archive_size`, `pack`, `unpack`, `read_archive_file`, `read_input_file`); `bitweave/engine.py` (raw-only `compress`/`decompress`, SHA-256 verify, `BlockInfo`); `tests/test_archive.py`; `tests/test_engine.py`.
-- Tests run / result: `py -m unittest discover tests -v` — 66 tests, all OK (21 bitio, 26 archive, 19 engine).
+- Tests run / result: `py -m unittest discover tests -v` — 66 tests, all OK (21 bitio, 27 archive, 18 engine). *(Split corrected 2026-12-23; first logged as 26/19.)*
 - Problems found: none failing. Details recorded in D23. ENG-03/06/07 wait for codecs.
 - Next: M3 (Huffman).
 
@@ -68,4 +69,10 @@ Template:
 - Tests run / result: first run 116/117 — `test_lzw04` failed on a wrong test assumption (expected code 4095 to be emitted; the last-added entry need not be). Test corrected to check the emit count and code range. Re-run: 117 tests, all OK (20 LZW).
 - Measured (one run each, 64 KiB): repetitive English text → 3 606 B, encode 0.004 s, decode 0.001 s; seeded random → 93 146 B (×1.42), encode 0.018 s, decode 0.026 s.
 - Problems found: no codec defect. `archive.py`, `engine.py`, `huffman.py` unchanged.
+- Next: M5 (adaptive selection).
+
+### 2026-12-23 — M5a repository baseline
+- Done: git repository created (branch `main`); stale status text fixed in README, architecture header and test plan; `pyproject.toml` added; D24 recorded.
+- Tests run / result: `py -m unittest discover tests` — 117 tests, all OK (Python 3.15.2). No code changed.
+- Problems found: M2 test split was logged wrongly (see the M2 entry). Python 3.10 support is a syntax check only, not a test run.
 - Next: M5 (adaptive selection).

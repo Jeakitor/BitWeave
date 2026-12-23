@@ -1,8 +1,8 @@
 # BitWeave — Test Plan
 
-Status: **planned**. No tests implemented yet. Update the Status column as tests are written (`planned` → `implemented` → `passing`).
+Status: in progress. BIO, HUF, LZW and ARC cases pass; some ENG cases and all CLI cases are still planned. Update the Status column as tests are written (`planned` → `implemented` → `passing`).
 
-Framework: `unittest` (standard library). Run: `python -m unittest discover tests`.
+Framework: `unittest` (standard library). Run: `py -m unittest discover tests` (Windows) or `python3 -m unittest discover tests`.
 
 Notation: m = block length, n = original size, B = block size. "→ ArchiveError" means the call raises `ArchiveError` and nothing else.
 

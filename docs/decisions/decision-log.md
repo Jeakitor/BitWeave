@@ -130,3 +130,9 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Codec ids 1/2 in M2**: structurally valid per v1 format; `engine.decompress` raises `ArchiveError("not supported in this build")` until M3/M4.
 - **`read_archive_file`** also reads one extra byte after the body to detect a file that grew during reading.
 - **OS errors** (missing file, permission) are not wrapped; the CLI (M6) will report them.
+
+### D24 — Project direction: from IA project to published software
+- **Date:** 2026-11-30 · **Status:** accepted (owner's onboarding brief)
+- **Decision:** BitWeave is now developed as an open-source compression tool, not a school assessment. The IA scope limits no longer apply. Existing tested code is kept and evolved, not rewritten.
+- **Consequence:** the v1 specification stays the reference for the current format and code. Its audience and purpose wording is historical. The binary format is not changed by this decision.
+- **Still open, needs the owner:** repository location, license, minimum Python version (`pyproject.toml` proposes 3.10), long-term format policy, development-only dependencies, possible native core.

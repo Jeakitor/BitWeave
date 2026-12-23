@@ -65,3 +65,8 @@ Rules I follow:
 - **AI assistance provided:** The AI wrote `bitweave/lzw.py` (extension-dictionary encoder with freeze at 4096, strict decoder with KwKwK handling, overshoot check, body-length bounds and padding validation) and `tests/test_lzw.py` (20 tests: ABABABA worked example, exhaustion and freeze, padding parity, LZW-10..17 rejections, bit-flip and random-garbage fuzz). One AI-written test assumption was wrong (expected code 4095 to be emitted); the AI corrected the test, not the codec.
 - **What I reviewed, changed or decided:** I specified the M4 algorithm, scope and test focus. Code review: _pending_. Hand-trace of ABABABA: _pending_.
 - **How I verified the result:** AI ran `py -m unittest discover tests -v`: 117/117 passed after the test correction. My own review / re-run: _pending_.
+
+### 2026-11-30 / 2026-12-23 — Onboarding audit and repository baseline
+- **AI assistance provided:** The AI audited the repository and proposed a roadmap (from prior knowledge, no web research), created the git repository, corrected stale status text, added `pyproject.toml`, wrote D24 from the owner's brief, and corrected its own wrong M2 test split.
+- **What I reviewed, changed or decided:** I set the new project direction and approved the baseline step. Review of these edits: _pending_.
+- **How I verified the result:** AI ran `py -m unittest discover tests`: 117/117 passed. My own review / re-run: _pending_.
