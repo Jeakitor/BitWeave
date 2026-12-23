@@ -1,0 +1,132 @@
+# BitWeave — Decision Log
+
+Format: one entry per decision. Status is `accepted`, `deferred` or `superseded`.
+New decisions go at the bottom with the next number. Do not edit accepted entries; supersede them.
+
+---
+
+### D01 — Independent fixed-size blocks
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Decision:** Split input into blocks of B bytes (last block shorter). Each block encoded independently; codec state reset per block.
+- **Rationale:** Enables per-block codec choice, bounds memory per block, keeps decoder simple.
+- **Trade-off:** Codecs lose cross-block context (LZW dictionary, Huffman statistics). Measured in Q2.
+
+### D02 — Default block size 64 KiB; sweep 4/16/64/256 KiB
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Rationale:** Huffman metadata (up to 292 bytes) is significant at 4 KiB and negligible at 64 KiB. Sweep turns this trade-off into a finding.
+- **Allowed range:** 1024 ≤ B ≤ 1 048 576.
+
+### D03 — Adaptive selection by actual serialised size
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Decision:** Encode every candidate; keep the smallest `len(body)`. Tie order raw → Huffman → LZW.
+- **Rationale:** Exact by construction; no estimate bugs. Tie order prefers cheapest decode.
+- **Consequence:** "Adaptive ≤ every forced mode" is a correctness property (S3), not an evaluation finding.
+
+### D04 — Raw fallback always a candidate
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Rationale:** Guarantees bounded expansion `A ≤ n + 53 + 5·⌈n/B⌉` (S2). Never assumes compression helps.
+
+### D05 — Canonical Huffman, bitmap + lengths metadata
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Options compared (k distinct symbols):** serialised tree ≈ (10k−1)/8 B; sparse pairs 1+2k B; bitmap + lengths 32+k B; dense 4-bit lengths 128 B (needs length limit ≤ 15).
+- **Decision:** 32-byte presence bitmap + one length byte per present symbol.
+- **Rationale:** No tree in the decoder; deterministic; no length-limiting algorithm needed (L ≤ 32 bound); canonical codes are explainable. Serialised tree slightly smaller but harder to validate.
+
+### D06 — Deterministic Huffman tie-breaking
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Decision:** Heap entries `(freq, min_symbol, node)`.
+- **Rationale:** `min_symbol` is unique per subtree, so ties resolve without comparing nodes; output reproducible.
+
+### D07 — Explicit Huffman `payload_bit_count` (u32)
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Decision:** Body = `bitmap | lengths | payload_bit_count | payload`.
+- **Rationale:** Explicit payload boundary; enables bound checks before decoding (`m·minL ≤ bits ≤ m·maxL`) and exact consumption check.
+- **Cost:** 4 bytes per Huffman block. Redundant on valid archives (decoding m symbols already fixes the boundary); accepted for clarity and validation.
+
+### D08 — Two-sided canonical decode check
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Decision:** Accept code only if `count[L] > 0 and first_code[L] <= code < first_code[L] + count[L]`.
+- **Rationale:** One-sided `code − first < count` accepts negative offsets; Python negative indexing would return a wrong symbol silently.
+
+### D09 — Fixed-width 12-bit LZW, 4096 entries, freeze when full
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Rationale:** Simplest synchronised design; no CLEAR code needed because blocks reset the dictionary.
+- **Trade-off:** 1.5 bytes per unmatched byte; random data expands 50% (raw fallback catches it).
+- **Deferred:** variable-width codes (9→12 bits), CLEAR code.
+
+### D10 — LZW encoder dictionary holds extensions only
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Decision:** Empty dict `(prefix_code, next_byte) -> new_code`; codes 0–255 are byte values implicitly.
+- **Rationale:** No unused entries; O(1) lookups with tuple keys (no growing byte-string keys).
+
+### D11 — Strict LZW decoder
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Decision:** `bytearray` output with `extend`; reject an entry that would exceed m before extending; reject invalid/incomplete streams; require exact length; require final padding ∈ {0, 4} bits, all zero.
+
+### D12 — Archive format v1
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Decision:** 53-byte header (magic, version, B, n, block_count, SHA-256); blocks of `codec u8 | body_len u32 | body`. Little-endian, MSB-first bits, zero padding.
+- **Rationale:** Minimal, fully validatable.
+
+### D13 — Per-block original length derived, not stored
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Rationale:** Derivable from B and n; a stored copy adds only a disagreement failure mode. Saves 4 bytes per block.
+
+### D14 — SHA-256 of original content in header
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Meaning:** Verifies reconstructed content against the stored digest. Detects accidental corruption. Not authentication.
+- **Consequence:** Not every byte change is detected — a change that still decodes to correct content is accepted (S4 wording).
+
+### D15 — 64 MiB original-size limit; separate `SizeLimitError`
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Rationale:** Whole-file in-memory design; bounds memory. Oversized input is unsupported, not malformed, so a distinct error.
+
+### D16 — File-based archive read separated from in-memory decoder
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Problem:** `decompress(archive: bytes)` needs the full archive in memory, but size checks must happen before a large read.
+- **Decision:** `archive.read_archive_file(path)`: stat size → read 53-byte header → `parse_header` → check `53 + 5·count ≤ size ≤ 53 + 297·count + 4n` → read remainder (short read → `ArchiveError`) → return bytes. `engine.decompress(bytes)` unchanged and re-validates. Same for input: `read_input_file` checks stat size before reading.
+- **Rationale:** Bounded reads for the CLI; pure in-memory API kept for unit tests; engine stays I/O-free.
+
+### D17 — Atomic output writes
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Decision:** Write to a temp file in the target directory, then `os.replace`; delete temp on error.
+- **Rationale:** No partial output files (S4).
+
+### D18 — Ratio convention `R = n / A`; empty file A = 53, R/S `n/a`
+- **Date:** 2026-11-27 · **Status:** accepted
+- Aggregates use `Σn / ΣA`; empty files excluded from aggregates.
+
+### D19 — CLI essential; Tkinter optional
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Rationale:** CLI is testable and scriptable for benchmarks. Tkinter (stdlib) only after the engine works, as a thin layer. No web stack.
+
+### D20 — Standard library only; `unittest`
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Rationale:** No dependency installs; avoids any compression library.
+
+### D21 — Deferred features
+- **Date:** 2026-11-27 · **Status:** deferred
+- Archive-level checksum (v2): +32 bytes; S2 bound would become `n + 85 + 5·⌈n/B⌉`; detects accidental changes to archive bytes; still not authentication.
+- Variable-width LZW codes; CLEAR code.
+- Automatic block-size selection; streaming I/O.
+- zlib reference line in benchmarks (omitted initially; would need teacher confirmation).
+
+### D22 — bitio error and boundary rules (M1)
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Decision:**
+  - Exception classes live in `archive.py` (as specified); created in M1 with the classes only. `bitio` imports `ArchiveError` from it; `archive` must never import `bitio` or the codecs (avoids a cycle).
+  - `BitReader(data, nbits)` requires `len(data) == ⌈nbits/8⌉` exactly → else `ArchiveError` (nbits normally comes from archive data). Padding bits are never readable.
+  - Programmer misuse (bad widths, out-of-range values, wrong types) raises `ValueError` / `TypeError`, not `ArchiveError`.
+  - `BitReader.bits_left()` added alongside `bits_used()` (used by the LZW padding check).
+- **Rationale:** No trailing bytes silently ignored; data faults and code faults stay distinguishable.
+- **Consequence for codecs:** they must validate body lengths before constructing a reader, or let the reader's `ArchiveError` propagate. They must never pass archive-derived widths to `read`.
+
+### D23 — M2 archive/engine implementation details
+- **Date:** 2026-11-27 · **Status:** accepted
+- **Header check order:** magic → version → B → block_count consistency → n ≤ 64 MiB. Count is checked before the limit so a corrupted n is reported as `ArchiveError` (malformed); only a self-consistent header declaring n > 64 MiB gives `SizeLimitError`.
+- **Helpers added to `archive.py`** (not in the §6 list, needed by the frozen rules): `expected_block_count`, `block_length` (derived m, D13), `min_archive_size`, plus format constants. No new behaviour.
+- **`pack` argument errors** are `ValueError` (engine bug), except n > 64 MiB → `SizeLimitError`.
+- **`compress(force=0)` default in M2**: only raw exists. Spec default `force=None` (adaptive) is restored in M5.
+- **Codec ids 1/2 in M2**: structurally valid per v1 format; `engine.decompress` raises `ArchiveError("not supported in this build")` until M3/M4.
+- **`read_archive_file`** also reads one extra byte after the body to detect a file that grew during reading.
+- **OS errors** (missing file, permission) are not wrapped; the CLI (M6) will report them.

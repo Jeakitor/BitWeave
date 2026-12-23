@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# BitWeave archives and temporary output
+*.bwv
+*.tmp
+out/
+tmp/
+
+# Benchmark output and downloaded/generated datasets
+bench/results/
+bench/data/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
