@@ -221,3 +221,11 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Decision:** restore and compare every new archive in memory before writing it (exit code 5 if that fails), refuse the same file as input and output, and end Ctrl+C with one line and exit code 130. This adds to D26.
 - **Cost:** about 9 % more time on 3 MiB of source code, and memory for one more copy of the input.
 - **Known limits:** the check happens before writing, so it does not catch disk faults. After a power cut the new file could be incomplete, because the data is not forced onto the disk before the rename.
+
+### D36 — Rust version of the core
+- **Date:** 2026-12-24 · **Status:** accepted (owner, 2026-12-24); step 1 of 5 implemented
+- **Problem:** Python makes BitWeave slow, and people need Python to use it.
+- **Decision:** write the whole core in Rust, not only the slow parts. The Python version stays as the readable reference, and both must write the same bytes. Plan: [Rust version](../architecture/rust-core-proposal.md).
+- **Dependency:** `sha2` for SHA-256, which brings in nine small packages, all under MIT or Apache 2.0. All compression code stays our own, and `unsafe` code is forbidden in ours.
+- **Nasty input:** the match search uses a hash table. With a fixed hash, a prepared 1 MB file took a test version 13 seconds. The hash now uses a random number on every run, which changes the speed but never the output.
+- **Checks:** `rust/tests/compare.py` sends random and damaged data to both versions and stops at the first difference. GitHub runs it on Linux, Windows and macOS.

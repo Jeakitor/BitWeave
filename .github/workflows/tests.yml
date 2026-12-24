@@ -34,3 +34,25 @@ jobs:
           bitweave inspect archive.bwv
           bitweave decompress archive.bwv restored
           cmp original restored
+
+  rust:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    name: Rust, ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: Run the Rust tests
+        run: cargo test --locked
+        working-directory: rust
+      - name: Build the comparison helper
+        run: cargo build --release --locked --example pipe
+        working-directory: rust
+      - name: Compare with the Python version
+        run: python rust/tests/compare.py rust/target/release/examples/pipe 30

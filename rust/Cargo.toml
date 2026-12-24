@@ -1,0 +1,17 @@
+[package]
+name = "bitweave"
+version = "0.2.0-dev"
+edition = "2024"
+description = "Lossless block compressor with its own LZ77, Huffman and LZW codecs and archive format"
+license = "Apache-2.0"
+repository = "https://github.com/Jeakitor/BitWeave"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+codegen-units = 1
+
+[dependencies]
+sha2 = "0.11.3"

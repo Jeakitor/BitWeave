@@ -16,6 +16,7 @@ The design splits a file into independent blocks, compresses each one with its o
 | Engine with adaptive block selection | done |
 | Command-line tool | done |
 | Benchmarks | done for v1 and v2 ([results](docs/benchmarks/results-2026-12-23-v2.md)) |
+| Rust version | core library done and matches the Python version; command not started ([plan](docs/architecture/rust-core-proposal.md)) |
 | GUI | not started |
 
 "Done" means implemented with passing tests.
@@ -49,6 +50,7 @@ bitweave/engine.py   block splitting, adaptive codec selection, SHA-256 check
 bitweave/cli.py      command-line tool
 bench/               benchmark dataset and runner
 tests/               unittest suite
+rust/                faster Rust version of the core (not in a release yet)
 ```
 
 Archive: 53-byte header (magic, version, block size, original size, block count, SHA-256), then per block `codec | body_len | body`. Full spec: [version 2](docs/architecture/bitweave-v2.md), which builds on [version 1](docs/architecture/bitweave-v1.md).
@@ -116,6 +118,14 @@ assert decompress(archive) == data
 ```
 py -m unittest discover tests        # Windows
 python3 -m unittest discover tests   # Linux / macOS
+```
+
+The Rust version is checked against the Python one. In the `rust` folder:
+
+```
+cargo test
+cargo build --release --example pipe
+py tests/compare.py target/release/examples/pipe
 ```
 
 ## Requirements

@@ -5,6 +5,9 @@ __pycache__/
 build/
 dist/
 
+# Rust
+rust/target/
+
 # Virtual environments
 .venv/
 venv/
