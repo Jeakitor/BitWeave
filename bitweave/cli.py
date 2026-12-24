@@ -1,7 +1,8 @@
 """Command-line front end: compress, decompress, inspect.
 
 Exit codes: 0 success, 1 file or system error, 2 bad arguments (argparse),
-3 malformed or damaged archive, 4 size limit exceeded.
+3 malformed or damaged archive, 4 size limit exceeded, 5 a new archive failed its check
+(a bug in BitWeave), 130 stopped with Ctrl+C.
 """
 
 import argparse
@@ -16,6 +17,10 @@ from bitweave.archive import (CODEC_HUFFMAN, CODEC_LZ77, CODEC_LZW, CODEC_RAW, M
 CODEC_NAMES = {CODEC_RAW: "raw", CODEC_HUFFMAN: "huffman", CODEC_LZW: "lzw", CODEC_LZ77: "lz77"}
 
 
+class CheckFailed(Exception):
+    """A new archive does not restore its input."""
+
+
 def block_size(text):
     n = int(text)  # argparse turns ValueError into a usage error
     if not MIN_BLOCK_SIZE <= n <= MAX_BLOCK_SIZE:
@@ -23,7 +28,7 @@ def block_size(text):
     return n
 
 
-def check_output(path, overwrite):
+def check_output(path, overwrite, source):
     """Fail before the slow work. shortcut: a file created after this check is still replaced."""
     folder = os.path.dirname(path) or "."
     if not os.path.isdir(folder):
@@ -31,8 +36,20 @@ def check_output(path, overwrite):
     if os.path.exists(path):
         if not os.path.isfile(path):
             raise FileExistsError(f"output is not a regular file: {path}")
+        if os.path.samefile(source, path):
+            raise FileExistsError(f"input and output are the same file: {path}")
         if not overwrite:
             raise FileExistsError(f"output already exists (use --overwrite to replace it): {path}")
+
+
+def check_archive(archive, data):
+    """Restore a new archive in memory, so success means the input can really be restored."""
+    try:
+        good = engine.decompress(archive) == data
+    except ArchiveError:
+        good = False
+    if not good:
+        raise CheckFailed("the new archive does not restore the input, so it was not written")
 
 
 def write_output(path, data):
@@ -57,9 +74,10 @@ def size_summary(n, a):
 # File names are never printed to stdout: a redirected Windows stdout may be unable to encode them.
 
 def cmd_compress(args):
-    check_output(args.output, args.overwrite)
+    check_output(args.output, args.overwrite, args.input)
     data = read_input_file(args.input)
     archive, infos = engine.compress(data, args.block_size, all_codecs=args.all_codecs)
+    check_archive(archive, data)
     write_output(args.output, archive)
     if args.report:
         tried = [c for c in CODEC_NAMES if args.all_codecs or c in engine.DEFAULT_CODECS]
@@ -68,11 +86,11 @@ def cmd_compress(args):
         for i, info in enumerate(infos):
             sizes = " ".join(f"{info.sizes[c]:>9}" for c in tried)
             print(f"{i:>6} {info.orig_len:>9} {sizes}  {CODEC_NAMES[info.codec]}")
-    print(size_summary(len(data), len(archive)))
+    print(size_summary(len(data), len(archive)) + ", restore checked")
 
 
 def cmd_decompress(args):
-    check_output(args.output, args.overwrite)
+    check_output(args.output, args.overwrite, args.archive)
     data = engine.decompress(read_archive_file(args.archive))
     write_output(args.output, data)
     print(f"{len(data)} bytes restored, SHA-256 matches")
@@ -134,6 +152,12 @@ def main(argv=None):
     except OSError as e:
         print(f"bitweave: {e}", file=sys.stderr)
         return 1
+    except CheckFailed as e:
+        print(f"bitweave: internal error: {e}", file=sys.stderr)
+        return 5
+    except KeyboardInterrupt:
+        print("bitweave: stopped", file=sys.stderr)
+        return 130
     return 0
 
 

@@ -12,7 +12,7 @@ Body: lit_bitmap[34] | lit_lengths[k1] | dist_bitmap[3] | dist_lengths[k2] | bit
 from collections import Counter
 
 from bitweave import huffman
-from bitweave.archive import ArchiveError
+from bitweave.archive import MAX_BLOCK_SIZE, ArchiveError
 
 MIN_MATCH = 4
 MAX_MATCH = 259
@@ -94,6 +94,8 @@ def find_tokens(data):
 def encode(data):
     if not data:
         raise ValueError("empty block: empty files have no blocks")
+    if len(data) > MAX_BLOCK_SIZE:
+        raise ValueError(f"block must be at most {MAX_BLOCK_SIZE} bytes")
     tokens = find_tokens(data)
     literals, distances = Counter(), Counter()
     for t in tokens:

@@ -80,13 +80,14 @@ bitweave --version
 
 If the `bitweave` command is not found, use `py -m bitweave` instead. That also works from the project folder without installing.
 
-- An existing output file is left alone unless `--overwrite` is given.
+- `compress` restores the new archive in memory and compares it with the input before writing it.
+- An existing output file is left alone unless `--overwrite` is given. The input and output can never be the same file.
 - `--report` shows the size each codec reached for each block.
 - `--all-codecs` also tries Huffman and LZW alone. It is slower and rarely smaller, but useful with `--report` to compare them.
 - `inspect` shows the layout only. Use `decompress` to check that an archive is intact.
 - Only file contents are stored: no file name, date or permissions.
 
-Exit codes: 0 success, 1 file or system error, 2 bad arguments, 3 malformed or damaged archive, 4 size limit exceeded.
+Exit codes: 0 success, 1 file or system error, 2 bad arguments, 3 malformed or damaged archive, 4 size limit exceeded, 5 a new archive failed its check (a bug in BitWeave), 130 stopped with Ctrl+C.
 
 ## Results so far
 

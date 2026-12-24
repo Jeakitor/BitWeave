@@ -214,3 +214,10 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Cost:** compression takes about 1.7 times as long (3.2 to 1.95 MB/s side by side) and needs about 35 MiB instead of 11.5. Decompression is about 10 % faster.
 - **Where it hurts:** `mixed.bin`, which changes data type every 87 KiB, is 4.2 % larger with 256 KiB blocks than with 64 KiB. `--block-size 65536` restores the old size.
 - **Not taken:** 1 MiB blocks (a further 1 to 4 % smaller on those larger inputs, but about 133 MiB of memory). Searching deeper than 32 positions (0.1 to 0.3 % for up to 1.6 times the matching time). Choosing the cheapest combination of matches over the whole block: a prototype saved up to 4 % more on text, tables and source, but its matching took about 6 times as long as the old search, and it failed badly on very repetitive data.
+
+### D35 — Safer command line (0.1.1)
+- **Date:** 2026-12-24 · **Status:** accepted (owner, 2026-12-24)
+- **Problem:** found while preparing the owner's review of `cli.py`. "Success" did not prove that an archive restores its input, `--overwrite` could replace the input with its own archive, and Ctrl+C printed a long error.
+- **Decision:** restore and compare every new archive in memory before writing it (exit code 5 if that fails), refuse the same file as input and output, and end Ctrl+C with one line and exit code 130. This adds to D26.
+- **Cost:** about 9 % more time on 3 MiB of source code, and memory for one more copy of the input.
+- **Known limits:** the check happens before writing, so it does not catch disk faults. After a power cut the new file could be incomplete, because the data is not forced onto the disk before the rename.

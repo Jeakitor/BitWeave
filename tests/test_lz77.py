@@ -107,6 +107,14 @@ class TestRoundTrip(unittest.TestCase):
         match(131, 524288)
         self.assertEqual(Z.decode(build(lit, dist, "".join(bits)), len(out)), bytes(out))
 
+    def test_largest_block_and_distance(self):
+        piece = random.Random(6).randbytes(300)
+        data = piece + bytes((1 << 20) - 600) + piece
+        self.assertEqual(Z.find_tokens(data)[-2:][0], (259, (1 << 20) - 300))
+        self.check(data)
+        with self.assertRaisesRegex(ValueError, "at most"):
+            Z.encode(data + b"x")  # its distances might not fit the format
+
     def test_programmer_errors(self):
         with self.assertRaises(ValueError):
             Z.encode(b"")

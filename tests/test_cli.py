@@ -153,6 +153,33 @@ class TestFailures(CliCase):
             self.assertEqual(self.run_cli(*argv, self.path("out"), "--overwrite")[0], 0)
             self.assertEqual(self.read("out"), want)
 
+    def test_new_archive_is_checked_before_writing(self):
+        src = self.write("in", TEXT)
+        self.write("out", b"keep me")
+        damaged = bytearray(engine.compress(TEXT)[0])
+        damaged[-1] ^= 0xFF
+        for wrong in (bytes(damaged), engine.compress(b"other data")[0]):
+            with mock.patch("bitweave.cli.engine.compress", return_value=(wrong, [])):
+                code, out, err = self.run_cli("compress", src, self.path("out"), "--overwrite")
+            self.assertEqual((code, out), (5, ""))
+            self.assertIn("internal error", err)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["in", "out"])
+        self.assertEqual(self.read("out"), b"keep me")
+
+    def test_input_and_output_must_differ(self):
+        src = self.write("in", TEXT)
+        arc = self.write("a.bwv", engine.compress(TEXT)[0])
+        os.link(src, self.path("link"))  # the same file under a second name
+        for argv in (("compress", src, src), ("decompress", arc, arc),
+                     ("compress", src, os.path.join(self.dir, ".", "in")),
+                     ("compress", src, self.path("link"))):
+            for flags in ((), ("--overwrite",)):
+                with self.subTest(argv + flags):
+                    code, _, err = self.run_cli(*argv, *flags)
+                    self.assertEqual(code, 1)
+                    self.assertIn("same file", err)
+        self.assertEqual(self.read("in"), TEXT)
+
     def test_bad_paths(self):
         src = self.write("in", TEXT)
         os.mkdir(self.path("folder"))
@@ -176,8 +203,7 @@ class TestFailures(CliCase):
         self.assertEqual((code, out), (1, ""))
         self.assertIn("disk trouble", err)
         with mock.patch("bitweave.cli.os.replace", side_effect=KeyboardInterrupt):
-            with self.assertRaises(KeyboardInterrupt):
-                self.run_cli(*argv)
+            self.assertEqual(self.run_cli(*argv), (130, "", "bitweave: stopped\n"))
         self.assertEqual(sorted(os.listdir(self.dir)), ["in", "out"])
         self.assertEqual(self.read("out"), b"keep me")
 
