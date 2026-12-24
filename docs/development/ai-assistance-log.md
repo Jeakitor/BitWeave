@@ -105,3 +105,18 @@ Rules I follow:
 - **AI assistance provided:** The AI wrote `bitweave/lz77.py`, the version 2 changes, the tests, the v2 specification and the results page, and ran all checks.
 - **What I reviewed, changed or decided:** I approved D30 and its recommended settings. Code review: _pending_.
 - **How I verified the result:** AI ran the full suite: 155/155 passed. My own review / re-run: _pending_.
+
+### 2026-12-23 — M10a fewer codecs by default
+- **AI assistance provided:** The AI proposed the change, measured its cost in size and time, changed the engine and CLI, updated the tests, and wrote D31.
+- **What I reviewed, changed or decided:** I approved the change. Code review: _pending_.
+- **How I verified the result:** AI ran the full suite: 155/155 passed. My own review / re-run: _pending_.
+
+### 2026-12-23 — M11 release preparation
+- **AI assistance provided:** The AI wrote the packaging files, changelog and README install section, and tested the build and install.
+- **What I reviewed, changed or decided:** I chose the Apache 2.0 license and the copyright name, and allowed the `setuptools` download. Review of the files: _pending_.
+- **How I verified the result:** AI ran the full suite: 156/156 passed. My own review / re-run: _pending_.
+
+### 2026-12-23 — Linux tests on GitHub
+- **AI assistance provided:** The AI wrote the GitHub workflow and tried its install step on Windows.
+- **What I reviewed, changed or decided:** I asked for the Linux tests. Review of the workflow: _pending_.
+- **How I verified the result:** _pending_ — first run on GitHub.

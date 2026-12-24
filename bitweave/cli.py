@@ -8,7 +8,7 @@ import argparse
 import os
 import sys
 
-from bitweave import engine
+from bitweave import __version__, engine
 from bitweave.archive import (CODEC_HUFFMAN, CODEC_LZ77, CODEC_LZW, CODEC_RAW, MAX_BLOCK_SIZE,
                               MIN_BLOCK_SIZE, ArchiveError, SizeLimitError, block_length,
                               read_archive_file, read_input_file, unpack)
@@ -59,13 +59,14 @@ def size_summary(n, a):
 def cmd_compress(args):
     check_output(args.output, args.overwrite)
     data = read_input_file(args.input)
-    archive, infos = engine.compress(data, args.block_size)
+    archive, infos = engine.compress(data, args.block_size, all_codecs=args.all_codecs)
     write_output(args.output, archive)
     if args.report:
-        names = list(CODEC_NAMES.values())
+        tried = [c for c in CODEC_NAMES if args.all_codecs or c in engine.DEFAULT_CODECS]
+        names = [CODEC_NAMES[c] for c in tried]
         print(f"{'block':>6} {'original':>9} " + " ".join(f"{s:>9}" for s in names) + "  chosen")
         for i, info in enumerate(infos):
-            sizes = " ".join(f"{info.sizes[c]:>9}" for c in CODEC_NAMES)
+            sizes = " ".join(f"{info.sizes[c]:>9}" for c in tried)
             print(f"{i:>6} {info.orig_len:>9} {sizes}  {CODEC_NAMES[info.codec]}")
     print(size_summary(len(data), len(archive)))
 
@@ -94,6 +95,7 @@ def cmd_inspect(args):
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="bitweave", description="Lossless block compressor.")
+    parser.add_argument("--version", action="version", version=f"bitweave {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("compress", help="compress a file into a .bwv archive")
@@ -101,7 +103,9 @@ def build_parser():
     p.add_argument("output")
     p.add_argument("--block-size", type=block_size, default=engine.DEFAULT_BLOCK_SIZE,
                    metavar="BYTES", help="default: %(default)s")
-    p.add_argument("--report", action="store_true", help="show every codec's size for each block")
+    p.add_argument("--report", action="store_true", help="show the size of each codec tried, per block")
+    p.add_argument("--all-codecs", action="store_true",
+                   help="also try Huffman and LZW alone: slower, rarely smaller")
     p.add_argument("--overwrite", action="store_true", help="replace an existing output file")
     p.set_defaults(run=cmd_compress)
 

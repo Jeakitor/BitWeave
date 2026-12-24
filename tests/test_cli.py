@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 from bitweave import archive as A
-from bitweave import cli, engine
+from bitweave import __version__, cli, engine
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = b"The quick brown fox jumps over the lazy dog. " * 60  # 2700 bytes
@@ -63,7 +63,7 @@ class TestCompressDecompress(CliCase):
         for argv, code in ((["compress", src, src + ".bwv"], 0),
                            (["decompress", src + ".bwv", src + ".out"], 0),
                            (["decompress", src, src + ".bad"], 3)):
-            r = subprocess.run([sys.executable, "-m", "bitweave.cli", *argv], cwd=ROOT,
+            r = subprocess.run([sys.executable, "-m", "bitweave", *argv], cwd=ROOT,
                                capture_output=True, timeout=60)
             self.assertEqual(r.returncode, code, r.stderr)
             self.assertNotIn(b"Traceback", r.stderr)
@@ -71,12 +71,15 @@ class TestCompressDecompress(CliCase):
 
     def test_cli05_report(self):
         src = self.write("in", TEXT)
-        code, out, _ = self.run_cli("compress", src, self.path("a"), "--block-size", "1024",
-                                    "--report")
+        argv = ("compress", src, self.path("a"), "--block-size", "1024", "--report")
+        code, out, _ = self.run_cli(*argv)
+        self.assertEqual(code, 0)
+        self.assertEqual(out.split("\n")[0].split(), ["block", "original", "raw", "lz77", "chosen"])
+        code, out, _ = self.run_cli(*argv, "--all-codecs", "--overwrite")
         self.assertEqual(code, 0)
         rows = [line.split() for line in out.splitlines()]
         self.assertEqual(rows[0], ["block", "original", "raw", "huffman", "lzw", "lz77", "chosen"])
-        _, infos = engine.compress(TEXT, 1024)
+        _, infos = engine.compress(TEXT, 1024, all_codecs=True)
         want = [[str(i), str(b.orig_len), *(str(b.sizes[c]) for c in A.VALID_CODECS),
                  ("raw", "huffman", "lzw", "lz77")[b.codec]] for i, b in enumerate(infos)]
         self.assertEqual(rows[1:-1], want)
@@ -177,6 +180,12 @@ class TestFailures(CliCase):
                 self.run_cli(*argv)
         self.assertEqual(sorted(os.listdir(self.dir)), ["in", "out"])
         self.assertEqual(self.read("out"), b"keep me")
+
+    def test_version(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as cm:
+            cli.main(["--version"])
+        self.assertEqual((cm.exception.code, out.getvalue()), (0, f"bitweave {__version__}\n"))
 
     def test_usage_errors_exit_2(self):
         for argv in ([], ["compress", "a"], ["compress", "a", "b", "--block-size", "1023"],

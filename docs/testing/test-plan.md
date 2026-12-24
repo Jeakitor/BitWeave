@@ -130,11 +130,11 @@ Inputs for ENG-01..03: sizes 0, 1, B−1, B, B+1, 3B; zeros, seeded random, text
 |---|---|---|---|
 | ENG-01 | Round trip every input | Byte-exact (S1) | passing |
 | ENG-02 | Adaptive archive size | `A ≤ n + 53 + 5·⌈n/B⌉` (S2) | passing |
-| ENG-03 | Adaptive vs `force=0/1/2/3` | Adaptive A ≤ each forced A (S3); forced archives round trip | passing |
+| ENG-03 | Adaptive vs `force=0/1/2/3` | With all codecs: adaptive A ≤ each forced A (S3). Default: ≤ forced raw and LZ77; forced archives round trip | passing |
 | ENG-04 | Empty input | A = 53; block_count 0; round trip | passing |
-| ENG-05 | `BlockInfo.sizes` | Has all four candidates; chosen = min with tie order | passing |
+| ENG-05 | `BlockInfo.sizes` | Has every codec tried (raw and LZ77 by default, all four on request); chosen = min with tie order | passing |
 | ENG-06 | Ties: raw = LZW (3 zero bytes); Huffman = LZW (62 bytes) | Raw chosen; Huffman chosen | passing (no raw = Huffman case) |
-| ENG-07 | Input built with one block per codec | Huffman, LZ77, raw, LZW chosen in that order; round trip | passing |
+| ENG-07 | Input built with one block per codec | All codecs: Huffman, LZ77, raw, LZW chosen in that order. Default: only LZ77 and raw; round trip | passing |
 | ENG-08 | 200 seeded random inputs, lengths 0..3B | Byte-exact round trip | passing |
 | ENG-09 | Byte-flip fuzz on archives < 2 KB | Each flip → ArchiveError **or** output == original; never other content, never another exception | passing (1470-byte archive with all four codecs, 11,760 flips) |
 
@@ -146,10 +146,11 @@ Inputs for ENG-01..03: sizes 0, 1, B−1, B, B+1, 3B; zeros, seeded random, text
 | CLI-02 | `decompress` corrupted archive | Error message, non-zero exit, no output file left; an existing output is unchanged | passing |
 | CLI-03 | `compress` file > 64 MiB | Size-limit message, distinct exit code | passing |
 | CLI-04 | `inspect` | Per-block codec, body length, original length | passing |
-| CLI-05 | `compress --report` | Per-block candidate sizes for all four codecs | passing |
+| CLI-05 | `compress --report` | Per-block candidate sizes for the codecs tried; all four with `--all-codecs` | passing |
 | CLI-06 | Output already exists | Refused without `--overwrite`, file unchanged | passing |
 | CLI-07 | Write fails or is interrupted | No partial output, no temp file, old output unchanged | passing |
 | CLI-08 | Missing input, folder as output, missing output folder, bad arguments | Exit 1 (paths) or 2 (arguments), no traceback | passing |
+| CLI-09 | `--version`; `python -m bitweave` | Version printed; command works | passing |
 
 ## 8. Benchmark scripts — `tests/test_bench.py`
 

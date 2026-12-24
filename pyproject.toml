@@ -1,14 +1,23 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]  # first version that accepts the license fields below
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "bitweave"
-version = "0.0.0"
+dynamic = ["version"]
 description = "Lossless block compressor with its own Huffman, LZW and LZ77 codecs and archive format"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = 'Gregory "Jeakitor" Mathew' }]
 dependencies = []
+
+[project.scripts]
+bitweave = "bitweave.cli:main"
 
 [tool.setuptools]
 packages = ["bitweave"]
+
+[tool.setuptools.dynamic]
+version = { attr = "bitweave.__version__" }

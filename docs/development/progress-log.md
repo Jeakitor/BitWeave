@@ -6,8 +6,8 @@
 |---|---|
 | Project | BitWeave |
 | Architecture | v2 ([bitweave-v2.md](../architecture/bitweave-v2.md)), based on v1 ([bitweave-v1.md](../architecture/bitweave-v1.md)) |
-| Implementation | M10 verified (format version 2 with LZ77 + Huffman) |
-| Current milestone | none in progress; M7 leftovers still open |
+| Implementation | M10a verified (format version 2; raw and LZ77 tried by default) |
+| Current milestone | release 0.1.0 prepared, not published; M7 leftovers still open |
 
 Status values: `planned` · `in progress` · `implemented` · `verified` (tests pass).
 
@@ -29,6 +29,8 @@ Status values: `planned` · `in progress` · `implemented` · `verified` (tests 
 | M8 | Benchmark dataset + runner | verified | 2026-12-23 | 2026-12-23 |
 | M9 | Optional: Tkinter GUI | planned (optional) | | |
 | M10 | Format version 2, LZ77 + Huffman codec | verified | 2026-12-23 | 2026-12-23 |
+| M10a | Try only raw and LZ77 by default | verified | 2026-12-23 | 2026-12-23 |
+| M11 | Release 0.1.0 preparation | verified on Windows, Python 3.15 | 2026-12-23 | 2026-12-23 |
 
 ## Entries
 
@@ -143,7 +145,7 @@ Template:
 
 ### 2026-12-23 — M8 benchmarks
 - Done: `bench/make_dataset.py`, `bench/run_bench.py`, `tests/test_bench.py`; first full run written up in [results-2026-12-23.md](../benchmarks/results-2026-12-23.md). No change to `bitweave/`.
-- Tests run / result: 138 tests, all OK (2 new). Python 3.15.2 on Windows only. *(Count corrected; first logged as 139, also in the message of commit `2128db4`.)*
+- Tests run / result: 138 tests, all OK (2 new). Python 3.15.2 on Windows only. *(Count corrected; first logged as 139, also in the message of the commit "Add CLI and benchmarks, speed up both codecs".)*
 - Benchmark: 13 files × 4 block sizes × 4 modes × 5 runs in about 35 s; every run restored its file; adaptive never larger than a forced mode.
 - Main results: overall ratio 2.126 at 64 KiB; adaptive saved 15 to 19 % over the best single codec on the mixed file at 4 to 64 KiB, and nothing or almost nothing on uniform files.
 - Dataset differs from the original plan: no Canterbury corpus, because it needs a download (D29).
@@ -164,3 +166,24 @@ Template:
 - Problems found: one wrong test assumption, no codec defect. Compression with 1 MiB blocks needs about 133 MiB of memory.
 - Observed: LZ77 wins almost every compressible block, so Huffman and LZW now cost time and rarely help.
 - Next: owner's choice.
+
+### 2026-12-23 — M10a fewer codecs by default
+- Done: `engine.DEFAULT_CODECS`, `all_codecs` option, `--all-codecs`; `--report` shows the codecs tried (D31). No format change.
+- Tests run / result: 155 tests, all OK; engine and CLI tests now cover both settings. Three wrong defaults, set on purpose, were each caught.
+- Measured (median of 5, 64 KiB blocks, benchmark files, both settings in one run): 2.32 → 3.30 MB/s, 30 % less time; overall ratio 2.784 in both.
+- The full benchmark was not published again. A single-run pass of it completed with its built-in checks.
+- Next: owner's choice.
+
+### 2026-12-23 — M11 release preparation
+- Done: Apache 2.0 `LICENSE` and `NOTICE`, version 0.1.0, `bitweave` command, `python -m bitweave`, `--version`, `CHANGELOG.md`, `MANIFEST.in`, install section in the README.
+- Tests run / result: 156 tests, all OK (1 new), in the project and against both installed packages.
+- Install check: wheel and source package built with setuptools 84.2.1 from a copy of the project, each installed into its own clean environment; compress, inspect and decompress run from another folder with the installed command.
+- License text: copied from pip's bundled `distro` package; its terms match two other copies on the same computer.
+- Problems found: the source package first lacked `bench/`, which one of its tests needs. Fixed with `MANIFEST.in`.
+- Not done: no tag, no push, nothing published. Not tested on Linux, macOS or Python 3.10 to 3.14.
+- Next: owner's review, then publishing.
+
+### 2026-12-23 — Linux tests on GitHub
+- Done: `.github/workflows/tests.yml` runs the test suite and a real install with a compress and restore round trip on Linux, for Python 3.10 to 3.15, on every push and pull request.
+- Tests run / result: **not run on Linux yet**; the first run happens after a push. On Windows, 156 tests pass and the workflow's install step works.
+- Next: read the first result, then update the tested versions in the README and D32.

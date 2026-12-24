@@ -180,3 +180,19 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Settled with the approval:** slower compression by default, no `--fast` option for now; LZW stays a candidate; no other format changes in version 2.
 - **Result:** ratio 2.784 at 64 KiB (target 2.6), 3 to 3.5 times the compression time (limit 5). See [results](../benchmarks/results-2026-12-23-v2.md).
 - **Current format:** [bitweave-v2.md](../architecture/bitweave-v2.md). This supersedes v1 for writing; reading v1 stays supported.
+
+### D31 — Try only raw and LZ77 by default
+- **Date:** 2026-12-23 · **Status:** accepted (owner, 2026-12-23) and implemented
+- **Problem:** with LZ77 in place, Huffman alone won no benchmark block and LZW won 1 of 778, but trying them took about 30 % of the compression time.
+- **Decision:** the engine tries raw and LZ77. `all_codecs=True` / `--all-codecs` tries all four. `force` is unchanged, and all four codecs stay readable.
+- **Cost in size:** none on the benchmark files at 4, 16 and 64 KiB blocks; 227 bytes in total (0.03 %) at 256 KiB. Binary samples of 50 to 100 bytes lost about 7 bytes each, those of 500 bytes 0.3; nothing was lost at 1000 bytes or more.
+- **Changes S3:** the version 1 criterion "adaptive is never larger than any forced codec" now holds only with all codecs on. By default it holds for raw and LZ77. The growth limit S2 still always holds.
+- **Changes S5:** `--report` shows the codecs that were tried. Add `--all-codecs` to see all four.
+
+### D32 — Release 0.1.0 packaging
+- **Date:** 2026-12-23 · **Status:** accepted for license and copyright name (owner, 2026-12-23); proposed for the rest
+- **License:** Apache 2.0, copyright line `Gregory "Jeakitor" Mathew` in `NOTICE`. This settles the license question left open in D24.
+- **Version:** 0.1.0, kept only in `bitweave/__init__.py`.
+- **Commands:** `bitweave`, or `python -m bitweave` where the scripts folder is not on the PATH.
+- **Build tool:** `setuptools` 77 or newer, needed only to build. BitWeave still has no dependencies.
+- **Still open from D24:** repository location and minimum Python version. 3.10 is declared, but only 3.15 has been tested.

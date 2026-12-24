@@ -1,4 +1,4 @@
-"""Archives written by BitWeave at commit 2128db4 (format version 1) must stay readable forever.
+"""Archives written in format version 1, before version 2 existed. They must stay readable forever.
 
 Do not regenerate these: they are the proof that old files still open.
 """

@@ -59,7 +59,7 @@ A body is at most `4m + 326` bytes for a block of m bytes, so the largest valid 
 
 ## 4. Codec choice
 
-All four codecs are tried and the smallest body is kept. Ties go to raw, then Huffman, LZW, LZ77. The bound `A ≤ n + 53 + 5·⌈n/B⌉` still holds.
+By default raw and LZ77 are tried and the smaller body is kept (D31). With `all_codecs=True`, or `--all-codecs` on the command line, all four are tried. Ties go to raw, then Huffman, LZW, LZ77. This choice is not part of the format: a reader must accept all four codecs. The bound `A ≤ n + 53 + 5·⌈n/B⌉` still holds.
 
 ## 5. Match finder (not part of the format)
 

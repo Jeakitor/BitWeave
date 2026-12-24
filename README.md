@@ -2,9 +2,9 @@
 
 A lossless file compressor built from scratch, with its own algorithms and archive format (`.bwv`).
 
-The design splits a file into independent blocks, encodes each one with its own Huffman, LZW and LZ77 + Huffman coders, and keeps the smallest complete representation. Per-block choices and costs are reported, so you can see why each codec was picked.
+The design splits a file into independent blocks, compresses each one with its own LZ77 + Huffman coder, and stores a block as is when that would be smaller. Two simpler codecs, Huffman and LZW, can be tried as well. Per-block choices and costs are reported, so you can see why each codec was picked.
 
-**Early version:** the command-line tool works, but it is pure Python, so large files take a while, and it has to be run from the project folder. No comparison with ZIP, gzip or 7-Zip has been run.
+**Early version:** version 0.1.0 is not released yet. The command-line tool works, but it is pure Python, so large files take a while. No comparison with ZIP, gzip or 7-Zip has been run.
 
 ## Status
 
@@ -53,18 +53,30 @@ tests/               unittest suite
 
 Archive: 53-byte header (magic, version, block size, original size, block count, SHA-256), then per block `codec | body_len | body`. Full spec: [version 2](docs/architecture/bitweave-v2.md), which builds on [version 1](docs/architecture/bitweave-v1.md).
 
+## Install
+
+From the project folder (`py` on Windows, `python3` on Linux / macOS):
+
+```
+py -m pip install .
+```
+
+BitWeave itself needs nothing else. Pip downloads `setuptools` to build it.
+
 ## Commands
 
-Run from the project folder (`py` on Windows, `python3` on Linux / macOS):
+```
+bitweave compress   INPUT OUTPUT [--block-size BYTES] [--report] [--all-codecs] [--overwrite]
+bitweave decompress ARCHIVE OUTPUT [--overwrite]
+bitweave inspect    ARCHIVE
+bitweave --version
+```
 
-```
-py -m bitweave.cli compress   INPUT OUTPUT [--block-size BYTES] [--report] [--overwrite]
-py -m bitweave.cli decompress ARCHIVE OUTPUT [--overwrite]
-py -m bitweave.cli inspect    ARCHIVE
-```
+If the `bitweave` command is not found, use `py -m bitweave` instead. That also works from the project folder without installing.
 
 - An existing output file is left alone unless `--overwrite` is given.
-- `--report` shows the size every codec reached for each block.
+- `--report` shows the size each codec reached for each block.
+- `--all-codecs` also tries Huffman and LZW alone. It is slower and rarely smaller, but useful with `--report` to compare them.
 - `inspect` shows the layout only. Use `decompress` to check that an archive is intact.
 - Only file contents are stored: no file name, date or permissions.
 
@@ -77,7 +89,7 @@ Exit codes: 0 success, 1 file or system error, 2 bad arguments, 3 malformed or d
 - Source code: about 4.1 times smaller. Tables: 3.5. Text: 3.0.
 - Program files: about 2 times smaller.
 - Random or already compressed data: practically unchanged, and never more than 100 bytes larger in this test.
-- Compress about 1.7 MB/s, decompress about 15 MB/s.
+- Compress about 2 to 3 MB/s, decompress about 13 to 15 MB/s.
 
 Large blocks need more memory: about 133 MiB to compress with 1 MiB blocks, 11 MiB with the default. Details and limits: [results](docs/benchmarks/results-2026-12-23-v2.md).
 
@@ -101,8 +113,13 @@ python3 -m unittest discover tests   # Linux / macOS
 
 Python 3.10 or newer (tested on 3.15 only), standard library only. Maximum supported input: 64 MiB.
 
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
 ## Documentation
 
+- [Changelog](CHANGELOG.md)
 - [Format v2](docs/architecture/bitweave-v2.md)
 - [Architecture v1](docs/architecture/bitweave-v1.md)
 - [Decision log](docs/decisions/decision-log.md)

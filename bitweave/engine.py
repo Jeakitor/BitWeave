@@ -9,6 +9,8 @@ from bitweave.archive import (CODEC_HUFFMAN, CODEC_LZ77, CODEC_LZW, CODEC_RAW, M
                               unpack)
 
 DEFAULT_BLOCK_SIZE = 65536
+# Tried for every block unless asked otherwise. Huffman or LZW alone almost never beat LZ77 (D31).
+DEFAULT_CODECS = (CODEC_RAW, CODEC_LZ77)
 
 # codec id -> encode(block). Order matters: on equal size the earlier codec wins.
 ENCODERS = {CODEC_RAW: bytes, CODEC_HUFFMAN: huffman.encode, CODEC_LZW: lzw.encode,
@@ -25,9 +27,10 @@ class BlockInfo:
     sizes: dict  # codec id -> candidate body size, for every codec tried
 
 
-def compress(data, block_size=DEFAULT_BLOCK_SIZE, force=None):
-    """Return (archive, [BlockInfo]). force=None keeps the smallest body per block;
-    force=<codec id> uses that codec for every block, even when it is larger."""
+def compress(data, block_size=DEFAULT_BLOCK_SIZE, force=None, all_codecs=False):
+    """Return (archive, [BlockInfo]). Each block keeps the smallest result of DEFAULT_CODECS, or
+    of every codec if all_codecs is true. force=<codec id> uses only that codec, even when the
+    result is larger."""
     if not isinstance(data, (bytes, bytearray)):
         raise TypeError("data must be bytes or bytearray")
     if len(data) > MAX_ORIGINAL:
@@ -37,7 +40,10 @@ def compress(data, block_size=DEFAULT_BLOCK_SIZE, force=None):
     if force is not None and (type(force) is not int or force not in ENCODERS):
         raise ValueError(f"unknown codec {force!r}")
 
-    candidates = ENCODERS if force is None else (force,)
+    if force is not None:
+        candidates = (force,)
+    else:
+        candidates = ENCODERS if all_codecs else DEFAULT_CODECS
     blocks, infos = [], []
     for start in range(0, len(data), block_size):
         block = bytes(data[start:start + block_size])

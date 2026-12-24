@@ -74,9 +74,10 @@ class TestRoundTrip(unittest.TestCase):
         self.assertEqual(E.decompress(arc), data)
 
     def test_eng05_block_info(self):
-        for name, data in sample_inputs().items():
-            with self.subTest(name):
-                arc, infos = E.compress(data, B)
+        cases = [(n, d, every) for n, d in sample_inputs().items() for every in (False, True)]
+        for name, data, every in cases:
+            with self.subTest(name, all_codecs=every):
+                arc, infos = E.compress(data, B, all_codecs=every)
                 stored = A.unpack(arc)[1]
                 for i, (info, (codec, body)) in enumerate(zip(infos, stored, strict=True)):
                     block = data[i * B:(i + 1) * B]
@@ -84,6 +85,8 @@ class TestRoundTrip(unittest.TestCase):
                             A.CODEC_HUFFMAN: len(huffman.encode(block)),
                             A.CODEC_LZW: len(lzw.encode(block)),
                             A.CODEC_LZ77: len(lz77.encode(block))}
+                    if not every:
+                        want = {c: want[c] for c in (A.CODEC_RAW, A.CODEC_LZ77)}
                     self.assertEqual(info.orig_len, len(block))
                     self.assertEqual(info.sizes, want)
                     # smallest size, then lowest codec id (raw, Huffman, LZW, LZ77)
@@ -93,32 +96,40 @@ class TestRoundTrip(unittest.TestCase):
     def test_eng03_adaptive_never_larger_than_forced(self):
         inputs = dict(sample_inputs(), four=one_block_per_codec())
         for name, data in inputs.items():
-            adaptive = len(E.compress(data, B)[0])
+            adaptive = len(E.compress(data, B, all_codecs=True)[0])
+            default = len(E.compress(data, B)[0])
+            self.assertLessEqual(adaptive, default)
             for codec in A.VALID_CODECS:
                 with self.subTest(name, codec=codec):
                     arc, infos = E.compress(data, B, force=codec)
                     self.assertLessEqual(adaptive, len(arc))
+                    if codec in E.DEFAULT_CODECS:
+                        self.assertLessEqual(default, len(arc))
                     self.assertEqual(E.decompress(arc), data)
                     for info in infos:
                         self.assertEqual(info.codec, codec)
                         self.assertEqual(list(info.sizes), [codec])
 
     def test_eng06_ties(self):
-        raw_lzw = E.compress(bytes(3))[1][0]
+        raw_lzw = E.compress(bytes(3), all_codecs=True)[1][0]
         self.assertEqual(raw_lzw.sizes[A.CODEC_RAW], raw_lzw.sizes[A.CODEC_LZW])
         self.assertEqual(raw_lzw.codec, A.CODEC_RAW)
 
         data = b"dadabdbcaddaabcdbcaaacccdbbbdbbbcbacccaaabdddbcdbbcbbbdcaacaca"
-        huf_lzw = E.compress(data)[1][0]
+        huf_lzw = E.compress(data, all_codecs=True)[1][0]
         self.assertEqual(huf_lzw.sizes[A.CODEC_HUFFMAN], huf_lzw.sizes[A.CODEC_LZW])
         self.assertLess(huf_lzw.sizes[A.CODEC_HUFFMAN], len(data))
         self.assertEqual(huf_lzw.codec, A.CODEC_HUFFMAN)
 
     def test_eng07_codec_varies_per_block(self):
         data = one_block_per_codec()
-        arc, infos = E.compress(data, B)
+        arc, infos = E.compress(data, B, all_codecs=True)
         self.assertEqual([i.codec for i in infos],
                          [A.CODEC_HUFFMAN, A.CODEC_LZ77, A.CODEC_RAW, A.CODEC_LZW])
+        self.assertEqual(E.decompress(arc), data)
+        arc, infos = E.compress(data, B)  # default: raw and LZ77 only
+        self.assertEqual([i.codec for i in infos],
+                         [A.CODEC_LZ77, A.CODEC_LZ77, A.CODEC_RAW, A.CODEC_RAW])
         self.assertEqual(E.decompress(arc), data)
 
     def test_accepts_bytearray(self):
@@ -182,7 +193,7 @@ class TestIntegrity(unittest.TestCase):
 
     def test_eng09_bit_flip_fuzz(self):
         data = one_block_per_codec()  # flips reach the bodies of all four codecs
-        arc = E.compress(data, B)[0]
+        arc = E.compress(data, B, all_codecs=True)[0]
         self.assertLess(len(arc), 2048)
         for pos in range(len(arc)):
             for bit in range(8):

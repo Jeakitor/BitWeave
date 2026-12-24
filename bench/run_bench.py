@@ -57,7 +57,8 @@ def run(data_dir, runs):
             for block_size in BLOCK_SIZES:
                 group = [{**info, "mode": mode, **measure(data, block_size, force, runs)}
                          for mode, force in MODES.items()]
-                if group[0]["A"] > min(r["A"] for r in group):
+                tried = [r["A"] for r in group if MODES[r["mode"]] in engine.DEFAULT_CODECS]
+                if group[0]["A"] > min(tried):
                     raise AssertionError(f"adaptive is not smallest: {name}, B={block_size}")
                 rows += group
     return rows

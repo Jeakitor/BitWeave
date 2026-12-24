@@ -40,7 +40,7 @@ All files ≤ 64 MiB; prefer small files (measure throughput first).
 
 ## 3. Modes and block sizes
 
-- Modes: adaptive, `force=0` (raw), `force=1` (Huffman), `force=2` (LZW), `force=3` (LZ77).
+- Modes: adaptive (the default: raw and LZ77, see D31), `force=0` (raw), `force=1` (Huffman), `force=2` (LZW), `force=3` (LZ77).
 - Block sizes: 4, 16, 64, 256 KiB. Default product setting is 64 KiB.
 - Total runs: files × 4 B × 5 modes.
 
@@ -72,7 +72,7 @@ n = original size, A = complete archive size in bytes (header, block headers, me
 
 ## 7. Interpreting results fairly
 
-- Adaptive ≤ every forced mode at the same B is guaranteed by construction (S3). It is a check, not a finding.
+- Adaptive ≤ forced raw and forced LZ77 at the same B is guaranteed by construction (S3, as changed by D31). It is a check, not a finding.
 - Findings are: how large the gain is, on which categories, how it changes with B, and the time cost.
 - Small or zero gains are valid results and must be reported.
 - No comparison with ZIP, 7-Zip or zlib (zlib reference deferred; would need teacher confirmation).
