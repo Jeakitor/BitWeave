@@ -1,5 +1,7 @@
 # BitWeave — Test Plan
 
+> **Closed on 2026-12-24.** Kept as history and no longer updated (D33). The tests in `tests/` are the current reference.
+
 Status: in progress. All listed cases pass. Update the Status column as tests are written (`planned` → `implemented` → `passing`).
 
 Framework: `unittest` (standard library). Run: `py -m unittest discover tests` (Windows) or `python3 -m unittest discover tests`.

@@ -68,9 +68,9 @@ class TestRoundTrip(unittest.TestCase):
                 self.assertEqual(len(raw_arc), s2_bound(n, B))  # raw hits the bound exactly
 
     def test_default_block_size(self):
-        data = bytes(70000)
+        data = bytes(300000)
         arc, infos = E.compress(data)
-        self.assertEqual([i.orig_len for i in infos], [65536, 70000 - 65536])
+        self.assertEqual([i.orig_len for i in infos], [262144, 300000 - 262144])
         self.assertEqual(E.decompress(arc), data)
 
     def test_eng05_block_info(self):

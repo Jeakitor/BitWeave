@@ -1,2 +1,2 @@
 include CHANGELOG.md
-recursive-include bench *.py
+include bench/*.py

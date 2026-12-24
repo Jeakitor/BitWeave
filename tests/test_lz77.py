@@ -66,6 +66,16 @@ class TestRoundTrip(unittest.TestCase):
             k = rng.choice((1, 2, 3, 20, 256))
             self.check(bytes(rng.randrange(k) for _ in range(rng.randrange(1, 800))))
 
+    def test_z06_waits_for_a_better_match(self):
+        # at "a" only "abcd" repeats, but starting one byte later "bcdefgh" does
+        data = b"abcd--bcdefgh--abcdefgh"
+        self.assertEqual(Z.find_tokens(data)[-2:], [97, (7, 10)])
+        self.check(data)
+        # one byte longer, but much further back: the near match is cheaper
+        data = b"wxyzQ" + random.Random(1).randbytes(5000) + b"wxyz..wxyzQ"
+        self.assertIn((4, 6), Z.find_tokens(data))
+        self.check(data)
+
     def test_z05_longest_codes_and_distances(self):
         # Literal codes of every length 1..32 and distance codes up to 19 bits, all length symbols.
         # The widest match here needs 32 + 7 + 19 + 19 bits.

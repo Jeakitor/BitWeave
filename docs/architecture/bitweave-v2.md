@@ -63,4 +63,4 @@ By default raw and LZ77 are tried and the smaller body is kept (D31). With `all_
 
 ## 5. Match finder (not part of the format)
 
-Greedy search over earlier positions with the same 4 bytes, at most 32 per position. Any encoder that produces valid bodies may replace it without a format change.
+Searches earlier positions with the same 4 bytes, at most 32 per position. A match is held for one byte: if the next byte starts a better one, the first byte becomes a literal instead. A longer match counts as better only if it is worth its extra distance bits (D34). Any encoder that produces valid bodies may replace it without a format change.

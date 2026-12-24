@@ -1,5 +1,7 @@
 # BitWeave — Progress Log
 
+> **Closed on 2026-12-24.** Kept as history and no longer updated (D33). See the [changelog](../../CHANGELOG.md) instead.
+
 ## Current status
 
 | Item | Status |

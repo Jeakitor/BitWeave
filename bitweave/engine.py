@@ -8,7 +8,7 @@ from bitweave.archive import (CODEC_HUFFMAN, CODEC_LZ77, CODEC_LZW, CODEC_RAW, M
                               MAX_ORIGINAL, MIN_BLOCK_SIZE, ArchiveError, SizeLimitError, block_length, pack,
                               unpack)
 
-DEFAULT_BLOCK_SIZE = 65536
+DEFAULT_BLOCK_SIZE = 262144  # larger blocks give smaller archives but need more memory (D34)
 # Tried for every block unless asked otherwise. Huffman or LZW alone almost never beat LZ77 (D31).
 DEFAULT_CODECS = (CODEC_RAW, CODEC_LZ77)
 

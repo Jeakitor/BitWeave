@@ -20,55 +20,74 @@ FIRST_LENGTH_SYMBOL = 256
 LITERAL_ALPHABET = 265   # 256 bytes + length symbols for bit lengths 0..8
 DISTANCE_ALPHABET = 21   # bit lengths 1..20; symbol 0 is never valid
 MAX_CHAIN = 32           # earlier positions tried per match: higher is slower and slightly smaller
+GOOD_MATCH = 32          # a match this long is taken without searching the next byte
+BYTE_VALUE = 4           # one more matched byte is worth this many distance bits (measured, D34)
 
 
 def find_tokens(data):
     """Split data into literals (int) and matches (length, distance).
 
-    shortcut: greedy, always takes the longest match found here. Looking one byte ahead (lazy
-    matching) would compress a little better.
+    A match found at one byte is held until the next byte has been searched too (lazy matching).
+    If that one is better, the held match is dropped and its first byte becomes a literal.
+    "Better" means more BYTE_VALUE * length - bit length of distance, because far matches need
+    more extra bits.
     """
     n = len(data)
-    latest = {}          # 4-byte string -> most recent position
-    earlier = [-1] * n   # position -> previous position with the same 4 bytes
+    last = n - MIN_MATCH   # last position where a match can start
+    latest = {}            # 4-byte string -> most recent position
+    earlier = [-1] * n     # position -> previous position with the same 4 bytes
     tokens = []
+    held = held_distance = 0  # match that starts at i - 1; length 0 means none
     i = 0
     while i < n:
-        key = data[i:i + MIN_MATCH]
-        candidate = latest.get(key, -1)
-        best = distance = 0
-        if candidate >= 0 and len(key) == MIN_MATCH:
-            limit = min(MAX_MATCH, n - i)
-            best = MIN_MATCH - 1
-            for _ in range(MAX_CHAIN):
-                # a longer match must agree on the byte just past the current best
-                if data[candidate + best] == data[i + best]:
-                    length = 0
-                    while (length + 16 <= limit and data[candidate + length:candidate + length + 16]
-                           == data[i + length:i + length + 16]):
-                        length += 16
-                    while length < limit and data[candidate + length] == data[i + length]:
-                        length += 1
-                    if length > best:
-                        best, distance = length, i - candidate
-                        if best == limit:
-                            break
-                candidate = earlier[candidate]
-                if candidate < 0:
-                    break
-        earlier[i] = latest.get(key, -1)
-        latest[key] = i
-        if not distance:
-            tokens.append(data[i])
-            i += 1
+        best = MIN_MATCH - 1
+        distance = 0
+        if i <= last:
+            key = data[i:i + MIN_MATCH]
+            candidate = earlier[i] = latest.get(key, -1)
+            latest[key] = i
+            if candidate >= 0 and held < GOOD_MATCH:
+                limit = min(MAX_MATCH, n - i)
+                for _ in range(MAX_CHAIN):
+                    # a longer match must agree on the byte just past the current best
+                    if data[candidate + best] == data[i + best]:
+                        length = 0
+                        while (length + 16 <= limit and data[candidate + length:candidate + length + 16]
+                               == data[i + length:i + length + 16]):
+                            length += 16
+                        while length < limit and data[candidate + length] == data[i + length]:
+                            length += 1
+                        if length > best and (not distance or BYTE_VALUE * (length - best)
+                                              > (i - candidate).bit_length() - distance.bit_length()):
+                            best, distance = length, i - candidate
+                            if best == limit:
+                                break
+                    candidate = earlier[candidate]
+                    if candidate < 0:
+                        break
+
+        if held:
+            if distance and (BYTE_VALUE * (best - held)
+                             > distance.bit_length() - held_distance.bit_length()):
+                tokens.append(data[i - 1])
+                held, held_distance = best, distance
+                i += 1
+                continue
+            tokens.append((held, held_distance))
+            end = i - 1 + held
+            # remember positions inside the match too, but only every 8th in a long one (speed)
+            for j in range(i + 1, min(end, last + 1), 1 if held < 64 else 8):
+                key = data[j:j + MIN_MATCH]
+                earlier[j] = latest.get(key, -1)
+                latest[key] = j
+            held = 0
+            i = end
             continue
-        tokens.append((best, distance))
-        # remember positions inside the match too, but only every 8th in a long one (speed)
-        for j in range(i + 1, min(i + best, n - MIN_MATCH + 1), 1 if best < 64 else 8):
-            key = data[j:j + MIN_MATCH]
-            earlier[j] = latest.get(key, -1)
-            latest[key] = j
-        i += best
+        if distance:
+            held, held_distance = best, distance
+        else:
+            tokens.append(data[i])
+        i += 1
     return tokens
 
 

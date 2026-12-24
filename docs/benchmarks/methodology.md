@@ -1,6 +1,6 @@
 # BitWeave — Benchmark Methodology
 
-Status: **in use**. Latest results: [format version 2](results-2026-12-23-v2.md). Earlier: [version 1](results-2026-12-23.md).
+Status: **in use**. Latest results: [format version 2](results-2026-12-23-v2.md). Earlier: [version 1](results-2026-12-23.md). Against ZIP and gzip: [comparison](comparison-2026-12-24.md).
 
 Run from the project folder (about 90 s on the first machine):
 
@@ -41,7 +41,7 @@ All files ≤ 64 MiB; prefer small files (measure throughput first).
 ## 3. Modes and block sizes
 
 - Modes: adaptive (the default: raw and LZ77, see D31), `force=0` (raw), `force=1` (Huffman), `force=2` (LZW), `force=3` (LZ77).
-- Block sizes: 4, 16, 64, 256 KiB. Default product setting is 64 KiB.
+- Block sizes: 4, 16, 64, 256 KiB. Default product setting is 256 KiB (D34).
 - Total runs: files × 4 B × 5 modes.
 
 ## 4. Metrics
@@ -61,7 +61,7 @@ n = original size, A = complete archive size in bytes (header, block headers, me
 - Record machine, OS, CPU and Python version with every result set.
 - Close other heavy programs; run on mains power if a laptop.
 - Throughput (MB/s = n / median time) is reported as a measured characteristic, with no pass/fail threshold.
-- Pure-Python timings are not compared with C-based tools.
+- Next to C-based tools, always say that BitWeave is pure Python (section 9).
 
 ## 6. Aggregation
 
@@ -75,7 +75,6 @@ n = original size, A = complete archive size in bytes (header, block headers, me
 - Adaptive ≤ forced raw and forced LZ77 at the same B is guaranteed by construction (S3, as changed by D31). It is a check, not a finding.
 - Findings are: how large the gain is, on which categories, how it changes with B, and the time cost.
 - Small or zero gains are valid results and must be reported.
-- No comparison with ZIP, 7-Zip or zlib (zlib reference deferred; would need teacher confirmation).
 
 ## 8. Output
 
@@ -86,3 +85,12 @@ file, category, sha256, n, B, mode, A, R, S, blocks, raw_blocks, huffman_blocks,
 ```
 
 It also writes `summary.md` (tables for Q1 to Q3) and `environment.txt`. All three replace the previous run and are kept out of version control (see `.gitignore`); copy final result tables into documentation when reporting.
+
+## 9. Comparison with ZIP and gzip
+
+`py -m bench.compare` runs BitWeave (64 and 256 KiB blocks), gzip and ZIP (levels 6 and 9) on the same dataset and prints the tables.
+
+- Complete file sizes, including headers. Timing as in section 5, totals as in section 6.
+- Every tool's output is decompressed and checked against the original.
+- gzip and ZIP come from Python's standard library and are used for measuring only. A test checks that the `bitweave` package never imports a compression library.
+- Report the zlib version. zlib and zlib-ng give different sizes at the same level.

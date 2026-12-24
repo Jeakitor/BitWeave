@@ -4,7 +4,7 @@ A lossless file compressor built from scratch, with its own algorithms and archi
 
 The design splits a file into independent blocks, compresses each one with its own LZ77 + Huffman coder, and stores a block as is when that would be smaller. Two simpler codecs, Huffman and LZW, can be tried as well. Per-block choices and costs are reported, so you can see why each codec was picked.
 
-**Early version:** version 0.1.0 is not released yet. The command-line tool works, but it is pure Python, so large files take a while. No comparison with ZIP, gzip or 7-Zip has been run.
+**Early version (0.1.0).** The command-line tool works, but it is pure Python, so large files take a while. Its archives are about as small as gzip's in our tests, but gzip and ZIP are far faster ([comparison](docs/benchmarks/comparison-2026-12-24.md)).
 
 ## Status
 
@@ -18,7 +18,7 @@ The design splits a file into independent blocks, compresses each one with its o
 | Benchmarks | done for v1 and v2 ([results](docs/benchmarks/results-2026-12-23-v2.md)) |
 | GUI | not started |
 
-"Done" means implemented with passing tests. See [progress-log.md](docs/development/progress-log.md).
+"Done" means implemented with passing tests.
 
 ## Goals
 
@@ -55,13 +55,19 @@ Archive: 53-byte header (magic, version, block size, original size, block count,
 
 ## Install
 
-From the project folder (`py` on Windows, `python3` on Linux / macOS):
+Download the `.whl` file from the [releases page](https://github.com/Jeakitor/BitWeave/releases), then run this in the download folder (`py` on Windows, `python3` on Linux / macOS):
+
+```
+py -m pip install bitweave-0.1.0-py3-none-any.whl
+```
+
+Or install from a copy of the source, in the project folder:
 
 ```
 py -m pip install .
 ```
 
-BitWeave itself needs nothing else. Pip downloads `setuptools` to build it.
+BitWeave needs nothing besides Python. When installing from source, pip downloads `setuptools` to build it.
 
 ## Commands
 
@@ -84,14 +90,16 @@ Exit codes: 0 success, 1 file or system error, 2 bad arguments, 3 malformed or d
 
 ## Results so far
 
-13 small files, 64 KiB blocks, one machine:
+13 small files, default settings, one machine:
 
-- Source code: about 4.1 times smaller. Tables: 3.5. Text: 3.0.
+- Source code: about 4.6 times smaller. Tables: 4.1. Text: 3.5.
 - Program files: about 2 times smaller.
 - Random or already compressed data: practically unchanged, and never more than 100 bytes larger in this test.
-- Compress about 2 to 3 MB/s, decompress about 13 to 15 MB/s.
+- Compress about 1.5 to 2 MB/s, decompress about 20 MB/s.
+- Against the `gzip` program: the same total size, within 0.1 %. Smaller on source code, tables and long text; larger on program files and mixed data.
+- Python's built-in gzip, which is compiled C code, compresses about 45 times as fast and decompresses about 44 times as fast.
 
-Large blocks need more memory: about 133 MiB to compress with 1 MiB blocks, 11 MiB with the default. Details and limits: [results](docs/benchmarks/results-2026-12-23-v2.md).
+The default block size is 256 KiB. Larger blocks give smaller archives but need more memory to compress: about 11 MiB with 64 KiB blocks, 35 MiB with the default and 133 MiB with 1 MiB blocks. Details and limits: [results](docs/benchmarks/results-2026-12-23-v2.md) and [comparison with ZIP and gzip](docs/benchmarks/comparison-2026-12-24.md).
 
 ## Use from Python
 
@@ -113,6 +121,10 @@ python3 -m unittest discover tests   # Linux / macOS
 
 Python 3.10 or newer, standard library only. Tested on Linux with Python 3.10 to 3.15 and on Windows with 3.15; not tested on macOS. Maximum supported input: 64 MiB.
 
+## How it was made
+
+The code, tests and documentation were written by an AI assistant (Claude, through Claude Code), following the owner's requirements and decisions. A full code review by a person has not been done yet.
+
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
@@ -123,7 +135,6 @@ Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 - [Format v2](docs/architecture/bitweave-v2.md)
 - [Architecture v1](docs/architecture/bitweave-v1.md)
 - [Decision log](docs/decisions/decision-log.md)
-- [Progress log](docs/development/progress-log.md)
-- [AI assistance log](docs/development/ai-assistance-log.md)
-- [Test plan](docs/testing/test-plan.md)
 - [Benchmark methodology](docs/benchmarks/methodology.md)
+- [Comparison with ZIP and gzip](docs/benchmarks/comparison-2026-12-24.md)
+- History, no longer updated: [progress log](docs/development/progress-log.md), [AI assistance log](docs/development/ai-assistance-log.md), [test plan](docs/testing/test-plan.md)

@@ -109,7 +109,7 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - Archive-level checksum (v2): +32 bytes; S2 bound would become `n + 85 + 5·⌈n/B⌉`; detects accidental changes to archive bytes; still not authentication.
 - Variable-width LZW codes; CLEAR code.
 - Automatic block-size selection; streaming I/O.
-- zlib reference line in benchmarks (omitted initially; would need teacher confirmation).
+- zlib reference line in benchmarks (done later as the ZIP and gzip comparison, D33).
 
 ### D22 — bitio error and boundary rules (M1)
 - **Date:** 2026-11-27 · **Status:** accepted
@@ -138,13 +138,13 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Still open, needs the owner:** repository location, license, minimum Python version (`pyproject.toml` proposes 3.10), long-term format policy, development-only dependencies, possible native core.
 
 ### D25 — M5 engine details
-- **Date:** 2026-12-23 · **Status:** proposed
+- **Date:** 2026-12-23 · **Status:** accepted (owner, 2026-12-24)
 - `force=None` (adaptive) is the default again; this ends the temporary M2 behaviour in D23.
 - With `force` set, `BlockInfo.sizes` holds only the forced codec, because the others are not run.
 - `force` must be exactly an `int` codec id; `True` and `1.0` are rejected with `ValueError`.
 
 ### D26 — CLI behaviour (M6)
-- **Date:** 2026-12-23 · **Status:** proposed
+- **Date:** 2026-12-23 · **Status:** accepted (owner, 2026-12-24)
 - **No silent overwrite:** an existing output is refused unless `--overwrite` is given. The v1 workflow (D17) only said `os.replace`, which would destroy the old file without warning. Folders and other non-regular files are always refused.
 - **Exit codes:** 0 success, 1 file or system error, 2 bad arguments, 3 `ArchiveError`, 4 `SizeLimitError`.
 - **Temp file:** `OUTPUT.<pid>.tmp` in the target folder, created exclusively, so the output gets normal file permissions.
@@ -152,21 +152,21 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Known limit:** a file created at the output path after the first check is still replaced.
 
 ### D27 — Table-driven Huffman decoding
-- **Date:** 2026-12-23 · **Status:** proposed
+- **Date:** 2026-12-23 · **Status:** accepted (owner, 2026-12-24)
 - **Problem:** the decode loop in the v1 specification (section 9.1) makes a function call per bit: 0.3 to 0.5 MB/s.
 - **Decision:** look up the next 11 bits in a table giving symbol and code length; codes longer than 11 bits use the two-sided range check (D08). This changes the method only. The body format and the set of accepted bodies stay the same.
 - **Overrun check moved:** bits past the end of the payload read as zero, and the total bit count is compared with `payload_bit_count` after the last symbol. Work stays bounded by the block length.
 - **Alternative not taken:** table entries holding several symbols. Probably faster on text, but larger tables and more code.
 
 ### D28 — Whole-block bit packing in the encoders
-- **Date:** 2026-12-23 · **Status:** proposed
+- **Date:** 2026-12-23 · **Status:** accepted (owner, 2026-12-24)
 - **Problem:** one `BitWriter.write` call per symbol took most of the compression time.
 - **Decision:** Huffman joins its codes as text and converts them once with `int(bits, 2)`; LZW packs codes as 16-bit values in hex and drops the unused digit. The bytes produced are the same as before.
 - **Cost:** more temporary memory per block, about one byte per output bit for Huffman.
 - **Consequence:** `BitWriter` is no longer used by the package itself. It stays as the simple reference that the tests compare against. `BitReader` is still used by the LZW decoder.
 
 ### D29 — Benchmark dataset without downloads
-- **Date:** 2026-12-23 · **Status:** proposed
+- **Date:** 2026-12-23 · **Status:** accepted (owner, 2026-12-24)
 - **Decision:** the first dataset uses seeded generated files plus files from the local Python installation, instead of the Canterbury corpus named in the methodology.
 - **Rationale:** it runs offline and nothing has to be redistributed. SHA-256 values in the results show whether two runs used the same data.
 - **Cost:** results cannot be compared with published corpus results, and the files change with the Python version.
@@ -196,4 +196,21 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Commands:** `bitweave`, or `python -m bitweave` where the scripts folder is not on the PATH.
 - **Build tool:** `setuptools` 77 or newer, needed only to build. BitWeave still has no dependencies.
 - **Repository:** https://github.com/Jeakitor/BitWeave (created by the owner, 2026-12-24). This settles the repository location left open in D24.
+- **Where:** a GitHub release with the wheel and source package attached. Not on PyPI for now.
 - **Minimum Python version:** 3.10 stays proposed. The test suite and install pass on Linux with 3.10 to 3.15 (2026-12-24).
+
+### D33 — Compare with ZIP and gzip, and keep fewer logs
+- **Date:** 2026-12-24 · **Status:** accepted (owner, 2026-12-24)
+- **Comparison:** `bench/compare.py` measures ZIP and gzip from Python's standard library as a reference. The package itself still uses no compression library. Results: [comparison](../benchmarks/comparison-2026-12-24.md).
+- **Logs:** the progress log, test plan and AI assistance log were partly written for a school assessment. They are closed and kept as history. The changelog, this log, the format specs and the benchmark pages stay current. The README says how AI is used.
+- **Still planned when the logs closed:** the remaining fuzz and truncation tests (M7) and a GUI (M9).
+
+### D34 — Better match search and 256 KiB default blocks
+- **Date:** 2026-12-24 · **Status:** accepted (owner, 2026-12-24)
+- **Problem:** default archives were 4.8 % larger than those of the `gzip` program.
+- **Decision:** hold each match for one byte in case the next one is better (lazy matching), and weigh length against distance bits. The default block size goes from 64 to 256 KiB. The format and the decoder do not change.
+- **Result on the benchmark files:** 850,847 to 811,252 bytes in total (4.7 % smaller), level with `gzip`.
+- **Result on 12 files not used in the benchmark:** the search alone saves 1.3 % at 64 KiB and 1.6 % at 256 KiB. On four larger inputs (1.6 to 3 MiB), 256 KiB blocks save another 1.8 to 6.3 % over 64 KiB.
+- **Cost:** compression takes about 1.7 times as long (3.2 to 1.95 MB/s side by side) and needs about 35 MiB instead of 11.5. Decompression is about 10 % faster.
+- **Where it hurts:** `mixed.bin`, which changes data type every 87 KiB, is 4.2 % larger with 256 KiB blocks than with 64 KiB. `--block-size 65536` restores the old size.
+- **Not taken:** 1 MiB blocks (a further 1 to 4 % smaller on those larger inputs, but about 133 MiB of memory). Searching deeper than 32 positions (0.1 to 0.3 % for up to 1.6 times the matching time). Choosing the cheapest combination of matches over the whole block: a prototype saved up to 4 % more on text, tables and source, but its matching took about 6 times as long as the old search, and it failed badly on very repetitive data.

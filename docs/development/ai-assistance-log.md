@@ -1,5 +1,7 @@
 # BitWeave — AI Assistance Log
 
+> **Closed on 2026-12-24.** Kept as history and no longer updated (D33). See the note in the [README](../../README.md#how-it-was-made) instead.
+
 Purpose: a transparent record of where AI assistance (Claude, via Claude Code) was used, what I did with it, and how I checked it. AI-generated material is identified as such; it is not presented as my independent work.
 
 Rules I follow:

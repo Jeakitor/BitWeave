@@ -1,12 +1,15 @@
+import ast
 import contextlib
 import csv
+import gzip
 import hashlib
 import io
 import os
 import tempfile
 import unittest
 
-from bench import make_dataset, run_bench
+from bench import compare, make_dataset, run_bench
+from bitweave import engine
 
 
 class TestBench(unittest.TestCase):
@@ -51,6 +54,28 @@ class TestBench(unittest.TestCase):
         ratio = f"{(7600 + 1500) / sum(sizes):.3f}"
         self.assertIn(f"| text | adaptive | {ratio} |", out.getvalue())
         self.assertNotIn("| empty |", out.getvalue())
+
+    def test_compare_tools(self):
+        data = b"to be or not to be " * 400
+        files = {"a.txt": (len(data), compare.measure(data, 1)), "e.bin": (0, compare.measure(b"", 1))}
+        size = files["a.txt"][1]["gzip -9"][0]
+        self.assertEqual(size, len(gzip.compress(data, 9, mtime=0)))
+        text = compare.report(files)
+        self.assertIn(f"| gzip -9 | {size} | {len(data) / size:.3f} |", text)  # empty file left out
+
+    def test_package_uses_no_compression_library(self):
+        folder = os.path.dirname(engine.__file__)
+        used = set()
+        for name in os.listdir(folder):
+            if name.endswith(".py"):
+                with open(os.path.join(folder, name), encoding="utf-8") as f:
+                    for node in ast.walk(ast.parse(f.read())):
+                        if isinstance(node, ast.Import):
+                            used |= {a.name.split(".")[0] for a in node.names}
+                        elif isinstance(node, ast.ImportFrom):
+                            used.add((node.module or "").split(".")[0])
+        self.assertIn("hashlib", used)
+        self.assertFalse(used & {"zlib", "gzip", "bz2", "lzma", "zipfile", "tarfile", "compression"})
 
 
 if __name__ == "__main__":
