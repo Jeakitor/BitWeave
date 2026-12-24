@@ -9,4 +9,4 @@ First version.
 - Codecs written from scratch: LZ77 + Huffman (default), Huffman, LZW, and raw storage.
 - Every restored file is checked against a stored SHA-256 value.
 
-Known limits: files up to 64 MiB, only file contents are stored (no name, date or permissions), pure Python speed, tested on Windows with Python 3.15 only.
+Known limits: files up to 64 MiB, only file contents are stored (no name, date or permissions), pure Python speed, not tested on macOS.

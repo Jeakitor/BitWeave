@@ -111,7 +111,7 @@ python3 -m unittest discover tests   # Linux / macOS
 
 ## Requirements
 
-Python 3.10 or newer (tested on 3.15 only), standard library only. Maximum supported input: 64 MiB.
+Python 3.10 or newer, standard library only. Tested on Linux with Python 3.10 to 3.15 and on Windows with 3.15; not tested on macOS. Maximum supported input: 64 MiB.
 
 ## License
 

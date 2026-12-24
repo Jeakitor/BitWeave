@@ -195,4 +195,5 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Version:** 0.1.0, kept only in `bitweave/__init__.py`.
 - **Commands:** `bitweave`, or `python -m bitweave` where the scripts folder is not on the PATH.
 - **Build tool:** `setuptools` 77 or newer, needed only to build. BitWeave still has no dependencies.
-- **Still open from D24:** repository location and minimum Python version. 3.10 is declared, but only 3.15 has been tested.
+- **Repository:** https://github.com/Jeakitor/BitWeave (created by the owner, 2026-12-24). This settles the repository location left open in D24.
+- **Minimum Python version:** 3.10 stays proposed. The test suite and install pass on Linux with 3.10 to 3.15 (2026-12-24).

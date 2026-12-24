@@ -120,3 +120,8 @@ Rules I follow:
 - **AI assistance provided:** The AI wrote the GitHub workflow and tried its install step on Windows.
 - **What I reviewed, changed or decided:** I asked for the Linux tests. Review of the workflow: _pending_.
 - **How I verified the result:** _pending_ — first run on GitHub.
+
+### 2026-12-24 — First Linux run
+- **AI assistance provided:** The AI gave the push instructions, read the GitHub results and updated the docs.
+- **What I reviewed, changed or decided:** I created the GitHub repository and pushed the commits.
+- **How I verified the result:** GitHub ran the tests: all six Linux jobs passed (https://github.com/Jeakitor/BitWeave/actions/runs/51528257498). My own review: _pending_.

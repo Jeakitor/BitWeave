@@ -30,7 +30,7 @@ Status values: `planned` · `in progress` · `implemented` · `verified` (tests 
 | M9 | Optional: Tkinter GUI | planned (optional) | | |
 | M10 | Format version 2, LZ77 + Huffman codec | verified | 2026-12-23 | 2026-12-23 |
 | M10a | Try only raw and LZ77 by default | verified | 2026-12-23 | 2026-12-23 |
-| M11 | Release 0.1.0 preparation | verified on Windows, Python 3.15 | 2026-12-23 | 2026-12-23 |
+| M11 | Release 0.1.0 preparation | verified on Windows (3.15) and Linux (3.10 to 3.15) | 2026-12-23 | 2026-12-24 |
 
 ## Entries
 
@@ -187,3 +187,9 @@ Template:
 - Done: `.github/workflows/tests.yml` runs the test suite and a real install with a compress and restore round trip on Linux, for Python 3.10 to 3.15, on every push and pull request.
 - Tests run / result: **not run on Linux yet**; the first run happens after a push. On Windows, 156 tests pass and the workflow's install step works.
 - Next: read the first result, then update the tested versions in the README and D32.
+
+### 2026-12-24 — First push and first Linux run
+- Done: the owner pushed the project to https://github.com/Jeakitor/BitWeave.
+- Tests run / result: the GitHub run passed on Linux for Python 3.10, 3.11, 3.12, 3.13, 3.14 and 3.15, both the test suite and the install with a compress and restore round trip. Run: https://github.com/Jeakitor/BitWeave/actions/runs/51528257498
+- Not tested: macOS, and Windows with Python 3.10 to 3.14.
+- Next: owner's review, then the 0.1.0 release.
