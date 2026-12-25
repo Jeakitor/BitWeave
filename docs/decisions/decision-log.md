@@ -240,4 +240,5 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Built only by GitHub,** from a version tag, as a draft that the owner publishes. A `SHA256SUMS` file is attached.
 - **Licences:** every download contains the licence texts of BitWeave, its packages, the Rust standard library and, on Linux, musl.
 - **Not signed:** Windows and macOS may warn about an unknown developer. Signing usually costs money.
+- **One version number** for the Rust and the Python version. The planned 0.1.1 was never released; its changes are part of 0.2.0. (Proposed 2026-12-25.)
 - **Later:** winget and `pip`.

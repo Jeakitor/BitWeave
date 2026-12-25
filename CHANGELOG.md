@@ -1,16 +1,17 @@
 # Changelog
 
-## 0.2.0 (in development)
+## 0.2.0 (2026-12-25)
 
-- New `bitweave` command written in Rust: one program that does not need Python and uses all processor cores. It writes the same archives as the Python version, which stays as the reference.
-
-## 0.1.1 (not released yet)
-
-- `compress` checks that the new archive restores the input before writing it. This took about 9 % more time in our test.
+- **New program written in Rust.** It does not need Python and uses all processor cores. On one laptop it compresses a 64 MiB file in 0.65 seconds; the Python version needed 39 seconds for a file of that size.
+- Ready-made downloads for Windows (x64), Linux (x64) and macOS (Apple chip). They are not signed, so Windows and macOS may warn about an unknown developer. The README explains how to check a download.
+- Both versions write the same archives, in the same format as 0.1.0. Old archives still open.
+- `compress` checks that the new archive restores the input before writing it.
 - The input and output can no longer be the same file, even with `--overwrite`.
-- Ctrl+C prints one short line instead of a long error.
-- `lz77.encode` refuses blocks over 1 MiB instead of returning data that cannot be restored. The command and `engine.compress` never sent it such blocks.
+- Ctrl+C prints one short line and leaves no unfinished file.
 - New exit codes: 5 when a new archive fails its check, 130 after Ctrl+C.
+- Python version: `lz77.encode` refuses blocks over 1 MiB instead of returning data that cannot be restored. The command and `engine.compress` never sent it such blocks.
+
+Known limits: files up to 64 MiB, one file per archive, and only file contents are stored (no name, date or permissions). Not tested on Macs with an Intel chip.
 
 ## 0.1.0 (2026-12-24)
 

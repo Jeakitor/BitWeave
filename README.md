@@ -4,7 +4,7 @@ A lossless file compressor built from scratch, with its own algorithms and archi
 
 The design splits a file into independent blocks, compresses each one with its own LZ77 + Huffman coder, and stores a block as is when that would be smaller. Two simpler codecs, Huffman and LZW, can be tried as well. Per-block choices and costs are reported, so you can see why each codec was picked.
 
-**Early version (0.1.0).** The command-line tool works, but it is pure Python, so large files take a while. Its archives are about as small as gzip's in our tests, but gzip and ZIP are far faster ([comparison](docs/benchmarks/comparison-2026-12-24.md)).
+**Early version (0.2.0).** Keep your original files. The command is one small program for Windows, Linux and macOS that uses all processor cores. Its archives are about as small as gzip's in our tests ([comparison](docs/benchmarks/comparison-2026-12-24.md)). A slower Python version with the same results serves as the readable reference.
 
 ## Status
 
@@ -16,7 +16,7 @@ The design splits a file into independent blocks, compresses each one with its o
 | Engine with adaptive block selection | done |
 | Command-line tool | done |
 | Benchmarks | done for v1 and v2 ([results](docs/benchmarks/results-2026-12-23-v2.md)) |
-| Rust version | core and command done, same archives as the Python version; no download yet ([plan](docs/architecture/rust-core-proposal.md)) |
+| Rust version | core and command done, same archives as the Python version ([plan](docs/architecture/rust-core-proposal.md)) |
 | GUI | not started |
 
 "Done" means implemented with passing tests.
@@ -50,26 +50,40 @@ bitweave/engine.py   block splitting, adaptive codec selection, SHA-256 check
 bitweave/cli.py      command-line tool
 bench/               benchmark dataset and runner
 tests/               unittest suite
-rust/                faster Rust version (not in a release yet)
+rust/                the Rust version, which the downloads contain
 ```
 
 Archive: 53-byte header (magic, version, block size, original size, block count, SHA-256), then per block `codec | body_len | body`. Full spec: [version 2](docs/architecture/bitweave-v2.md), which builds on [version 1](docs/architecture/bitweave-v1.md).
 
 ## Install
 
-Download the `.whl` file from the [releases page](https://github.com/Jeakitor/BitWeave/releases), then run this in the download folder (`py` on Windows, `python3` on Linux / macOS):
+Download the file for your system from the [releases page](https://github.com/Jeakitor/BitWeave/releases) and unpack it. There is nothing to install: run the program in a terminal in that folder.
+
+| System | File |
+|---|---|
+| Windows (x64) | `bitweave-0.2.0-windows-x64.zip` |
+| Linux (x64) | `bitweave-0.2.0-linux-x64.tar.gz` |
+| macOS (Apple chip) | `bitweave-0.2.0-macos-arm64.tar.gz` |
 
 ```
-py -m pip install bitweave-0.1.0-py3-none-any.whl
+.\bitweave.exe --version     # Windows
+./bitweave --version         # Linux / macOS
 ```
 
-Or install from a copy of the source, in the project folder:
+**Check the download.** The release has a file `SHA256SUMS`. This must print the same value as the line for your file (capital or small letters do not matter):
 
 ```
-py -m pip install .
+Get-FileHash bitweave-0.2.0-windows-x64.zip            # Windows PowerShell
+sha256sum bitweave-0.2.0-linux-x64.tar.gz              # Linux
+shasum -a 256 bitweave-0.2.0-macos-arm64.tar.gz        # macOS
 ```
 
-BitWeave needs nothing besides Python. When installing from source, pip downloads `setuptools` to build it.
+**Warning about an unknown developer.** The programs are not signed, so Windows or macOS may stop them at first. If the value above matches, you can allow the program: on Windows with *More info → Run anyway*, on macOS under *System Settings → Privacy & Security*. You can also build it yourself, see below.
+
+### Other ways
+
+- **Build the Rust version:** with [Rust](https://rust-lang.org/tools/install) installed, run `cargo build --release` in the `rust` folder. The program is then `target/release/bitweave`.
+- **Python version:** `py -m pip install .` in the project folder (`python3` on Linux / macOS). It needs nothing besides Python 3.10 or newer; pip downloads `setuptools` to build it.
 
 ## Commands
 
@@ -80,7 +94,7 @@ bitweave inspect    ARCHIVE
 bitweave --version
 ```
 
-If the `bitweave` command is not found, use `py -m bitweave` instead. That also works from the project folder without installing.
+For the Python version, `py -m bitweave` works everywhere, and in the project folder also without installing.
 
 - `compress` restores the new archive in memory and compares it with the input before writing it.
 - An existing output file is left alone unless `--overwrite` is given. The input and output can never be the same file.
@@ -91,11 +105,9 @@ If the `bitweave` command is not found, use `py -m bitweave` instead. That also 
 
 Exit codes: 0 success, 1 file or system error, 2 bad arguments, 3 malformed or damaged archive, 4 size limit exceeded, 5 a new archive failed its check (a bug in BitWeave), 130 stopped with Ctrl+C.
 
-### Rust version
+### Rust and Python version
 
-The same command as one program that does not need Python. It uses all processor cores. There is no download yet: with [Rust](https://rust-lang.org/tools/install) installed, run `cargo build --release` in the `rust` folder. The program is then `target/release/bitweave`.
-
-On one laptop (12 threads) it compresses a 64 MiB test file in 0.65 seconds and restores it in 0.2, including reading, writing and checking.
+On one laptop (12 threads) the Rust version compresses a 64 MiB test file in 0.65 seconds and restores it in 0.2, including reading, writing and checking. It needed up to 215 MiB of memory for that.
 
 Differences from the Python version: options cannot be shortened, system error messages are worded differently, and a hard link to the input may be replaced (the input keeps its data).
 
@@ -140,7 +152,9 @@ py tests/compare.py target/release/examples/pipe
 
 ## Requirements
 
-Python 3.10 or newer, standard library only. Tested on Linux with Python 3.10 to 3.15 and on Windows with 3.15; not tested on macOS. Maximum supported input: 64 MiB.
+- **Downloads:** none. Tested on current versions of Windows, Ubuntu Linux and macOS (Apple chip).
+- **Python version:** Python 3.10 or newer, standard library only. Tested on Linux with Python 3.10 to 3.15 and on Windows with 3.15.
+- Maximum supported input: 64 MiB.
 
 ## How it was made
 
