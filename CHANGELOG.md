@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0 (in development)
+
+- Groundwork for folders and several files in one archive: the library can write and read the new format version 3. The command cannot use it yet.
+
 ## 0.3.0 (2026-12-25)
 
 - **Large files:** the program handles files up to 1 TiB (before: 64 MiB). The largest file tested is 4.25 GiB.

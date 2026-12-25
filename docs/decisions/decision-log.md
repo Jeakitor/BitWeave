@@ -254,7 +254,8 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Known limit:** a small archive can restore to a very large file, as with ZIP. `inspect` shows the size beforehand.
 
 ### D39 — Folders and several files (format v3)
-- **Date:** 2026-12-25 · **Status:** accepted (owner, 2026-12-25), nothing built
+- **Date:** 2026-12-25 · **Status:** accepted (owner, 2026-12-25); step 1 (the format) built 2026-12-25, see [bitweave-v3.md](../architecture/bitweave-v3.md)
 - **Proposal:** [format-v3-proposal.md](../architecture/format-v3-proposal.md), with measurements.
 - **Decided:** files are joined, ordered by path; single files stay version 2; restoring always makes a new folder; links stop `compress` unless `--skip-links` is given; names that Windows cannot store are refused only when restoring there; the Python version gets it too, up to 64 MiB.
 - **Order:** after the release of 0.3.0.
+- **Changed while building:** in the sort order, `/` comes before every other character. Checking that no file is also used as a folder then needs only the neighbouring name.

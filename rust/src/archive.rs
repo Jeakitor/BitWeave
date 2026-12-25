@@ -14,6 +14,9 @@ pub const MIN_BLOCK_SIZE: usize = 1024;
 pub const MAX_BLOCK_SIZE: usize = 1 << 20;
 /// Refuses the absurd sizes a damaged header can claim. The block count always fits its 32 bits.
 pub const MAX_ORIGINAL: u64 = 1 << 40;
+/// Codes are at most 32 bits per original byte. The rest of a body is at most
+/// Huffman 32 + 256 + 4 bytes, LZ77 34 + 265 + 3 + 20 + 4 bytes.
+pub(crate) const MAX_BODY_OVERHEAD: u64 = 326;
 const _: () = assert!(MAX_ORIGINAL / MIN_BLOCK_SIZE as u64 <= u32::MAX as u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +35,7 @@ impl Codec {
         ["raw", "huffman", "lzw", "lz77"][self as usize]
     }
 
-    fn from_id(id: u8, version: u8) -> Option<Codec> {
+    pub(crate) fn from_id(id: u8, version: u8) -> Option<Codec> {
         let known = if version == 1 {
             &Self::ALL[..3]
         } else {
@@ -58,10 +61,12 @@ impl Header {
         (self.original_size - start).min(self.block_size as u64) as usize
     }
 
-    /// Codes are at most 32 bits per original byte. The rest of a body is at most
-    /// Huffman 32 + 256 + 4 bytes, LZ77 34 + 265 + 3 + 20 + 4 bytes.
     fn body_overhead(&self) -> u64 {
-        if self.version == 1 { 292 } else { 326 }
+        if self.version == 1 {
+            292
+        } else {
+            MAX_BODY_OVERHEAD
+        }
     }
 
     /// Smallest and largest possible archive with this header.
@@ -122,6 +127,22 @@ pub(crate) fn write_block(out: &mut impl Write, codec: Codec, body: &[u8]) -> io
     out.write_all(body)
 }
 
+pub(crate) fn read_exact(input: &mut impl Read, buffer: &mut [u8]) -> Result<()> {
+    match input.read_exact(buffer) {
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => bad("archive changed while reading"),
+        result => result.map_err(read_error),
+    }
+}
+
+/// A block as it is in the archive.
+pub(crate) struct Stored {
+    pub codec: Codec,
+    pub body: Vec<u8>,
+    pub original_len: usize,
+    /// Checksum of the original block, from version 3 on.
+    pub sha256: Option<[u8; 32]>,
+}
+
 /// Reads an archive block by block and checks its structure. Bodies are not decoded.
 pub struct Reader<R> {
     input: R,
@@ -166,14 +187,32 @@ impl<R: Read + Seek> Reader<R> {
         Ok(reader)
     }
 
+    /// For block records without a header of their own: the next `size` bytes of `input`.
+    pub(crate) fn of_blocks(input: R, header: Header, size: u64) -> Self {
+        Reader {
+            input,
+            header,
+            next: 0,
+            left: size,
+        }
+    }
+
     fn read(&mut self, buffer: &mut [u8]) -> Result<()> {
         self.left -= buffer.len() as u64;
-        match self.input.read_exact(buffer) {
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
-                bad("archive changed while reading")
-            }
-            result => result.map_err(read_error),
-        }
+        read_exact(&mut self.input, buffer)
+    }
+
+    /// The next block, or None after the last one.
+    pub(crate) fn read_block(&mut self) -> Result<Option<Stored>> {
+        let Some((codec, body_len)) = self.next_block()? else {
+            return Ok(None);
+        };
+        Ok(Some(Stored {
+            codec,
+            body: self.read_body(body_len)?,
+            original_len: self.header.block_length(self.next - 1),
+            sha256: None,
+        }))
     }
 
     /// Codec and body length of the next block, or None after the last one. The body must be

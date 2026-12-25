@@ -35,25 +35,33 @@ def compress(data, block_size=DEFAULT_BLOCK_SIZE, force=None, all_codecs=False):
         raise TypeError("data must be bytes or bytearray")
     if len(data) > MAX_ORIGINAL:
         raise SizeLimitError(f"input exceeds the {MAX_ORIGINAL}-byte limit")
+    candidates = check_options(block_size, force, all_codecs)
+    blocks, infos = [], []
+    for start in range(0, len(data), block_size):
+        body, info = compress_block(bytes(data[start:start + block_size]), candidates)
+        blocks.append((info.codec, body))
+        infos.append(info)
+    archive = pack(len(data), block_size, hashlib.sha256(data).digest(), blocks)
+    return archive, infos
+
+
+def check_options(block_size, force=None, all_codecs=False):
+    """Return the codecs to try."""
     if type(block_size) is not int or not MIN_BLOCK_SIZE <= block_size <= MAX_BLOCK_SIZE:
         raise ValueError(f"block size must be {MIN_BLOCK_SIZE}..{MAX_BLOCK_SIZE}")
     if force is not None and (type(force) is not int or force not in ENCODERS):
         raise ValueError(f"unknown codec {force!r}")
-
     if force is not None:
-        candidates = (force,)
-    else:
-        candidates = ENCODERS if all_codecs else DEFAULT_CODECS
-    blocks, infos = [], []
-    for start in range(0, len(data), block_size):
-        block = bytes(data[start:start + block_size])
-        bodies = {c: ENCODERS[c](block) for c in candidates}
-        sizes = {c: len(body) for c, body in bodies.items()}
-        codec = min(sizes, key=sizes.get)  # min() returns the first of equal sizes
-        blocks.append((codec, bodies[codec]))
-        infos.append(BlockInfo(codec, len(block), sizes))
-    archive = pack(len(data), block_size, hashlib.sha256(data).digest(), blocks)
-    return archive, infos
+        return (force,)
+    return ENCODERS if all_codecs else DEFAULT_CODECS
+
+
+def compress_block(block, candidates):
+    """Return (body, BlockInfo) for the codec with the smallest result."""
+    bodies = {c: ENCODERS[c](block) for c in candidates}
+    sizes = {c: len(body) for c, body in bodies.items()}
+    codec = min(sizes, key=sizes.get)  # min() returns the first of equal sizes
+    return bodies[codec], BlockInfo(codec, len(block), sizes)
 
 
 def decompress(archive):

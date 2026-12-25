@@ -115,8 +115,12 @@ def unpack(data):
     h = parse_header(data[:HEADER_SIZE])
     if not min_archive_size(h) <= len(data) <= max_archive_size(h):
         raise ArchiveError(f"archive size {len(data)} outside valid bounds")
+    return h, read_blocks(h, data, HEADER_SIZE)
+
+
+def read_blocks(h, data, pos):
+    """Return the block records from pos to the end of data, which they must fill exactly."""
     blocks = []
-    pos = HEADER_SIZE
     for i in range(h.block_count):
         if pos + BLOCK_HEADER_SIZE > len(data):
             raise ArchiveError(f"block {i}: truncated block header")
@@ -135,7 +139,7 @@ def unpack(data):
         pos += body_len
     if pos != len(data):
         raise ArchiveError(f"{len(data) - pos} unexpected trailing bytes")
-    return h, blocks
+    return blocks
 
 
 def read_archive_file(path):

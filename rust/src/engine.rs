@@ -7,7 +7,7 @@ use std::thread;
 use sha2::{Digest, Sha256};
 
 use crate::archive::{
-    self, Codec, HEADER_SIZE, Header, MAX_BLOCK_SIZE, MAX_ORIGINAL, MIN_BLOCK_SIZE, Reader,
+    self, Codec, HEADER_SIZE, Header, MAX_BLOCK_SIZE, MAX_ORIGINAL, MIN_BLOCK_SIZE, Reader, Stored,
 };
 use crate::{Error, Result, bad, huffman, lz77, lzw, read_error, write_error};
 
@@ -40,59 +40,51 @@ fn encode(codec: Codec, block: &[u8]) -> Vec<u8> {
     }
 }
 
+pub(crate) fn check_block_size(block_size: usize) -> Result<()> {
+    if (MIN_BLOCK_SIZE..=MAX_BLOCK_SIZE).contains(&block_size) {
+        return Ok(());
+    }
+    Err(Error::Argument(format!(
+        "block size must be {MIN_BLOCK_SIZE}..{MAX_BLOCK_SIZE}"
+    )))
+}
+
 /// Compress everything `input` gives, in rounds, so the memory needed does not depend on its
 /// size. `on_block` is told about every finished block. Returns the header.
 pub fn compress_stream(
-    mut input: impl Read,
+    input: impl Read,
     mut output: impl Write + Seek,
     block_size: usize,
     codecs: Try,
     mut on_block: impl FnMut(BlockInfo),
 ) -> Result<Header> {
-    if !(MIN_BLOCK_SIZE..=MAX_BLOCK_SIZE).contains(&block_size) {
-        return Err(Error::Argument(format!(
-            "block size must be {MIN_BLOCK_SIZE}..{MAX_BLOCK_SIZE}"
-        )));
-    }
-    let candidates = match &codecs {
-        Try::Default => &[Codec::Raw, Codec::Lz77][..],
-        Try::All => &Codec::ALL,
-        Try::Only(codec) => std::slice::from_ref(codec),
-    };
+    check_block_size(block_size)?;
     // The size and the checksum are known only at the end: leave room for the header until then.
     let start = output.stream_position().map_err(write_error)?;
     output.write_all(&[0; HEADER_SIZE]).map_err(write_error)?;
 
-    let threads = threads();
-    let round_len = blocks_per_round(threads, block_size) * block_size;
     let mut hash = Sha256::new();
     let mut original_size = 0;
-    let mut data = Vec::new();
-    loop {
-        data.clear();
-        (&mut input)
-            .take(round_len as u64)
-            .read_to_end(&mut data)
-            .map_err(read_error)?;
-        original_size += data.len() as u64;
-        if original_size > MAX_ORIGINAL {
-            return Err(Error::SizeLimit(format!(
-                "input exceeds the {MAX_ORIGINAL}-byte limit"
-            )));
-        }
-        hash.update(&data);
-        let blocks: Vec<_> = data.chunks(block_size).collect();
-        let results = parallel(blocks.len(), threads, |i| {
-            compress_block(blocks[i], candidates)
-        });
-        for (body, info) in results {
-            archive::write_block(&mut output, info.codec, &body).map_err(write_error)?;
-            on_block(info);
-        }
-        if data.len() < round_len {
-            break; // the end of the input
-        }
-    }
+    compress_rounds(
+        input,
+        block_size,
+        codecs,
+        compress_block,
+        |data, results| {
+            original_size += data.len() as u64;
+            if original_size > MAX_ORIGINAL {
+                return Err(Error::SizeLimit(format!(
+                    "input exceeds the {MAX_ORIGINAL}-byte limit"
+                )));
+            }
+            hash.update(data);
+            for (body, info) in results {
+                archive::write_block(&mut output, info.codec, &body).map_err(write_error)?;
+                on_block(info);
+            }
+            Ok(())
+        },
+    )?;
 
     let header = Header {
         version: archive::VERSION,
@@ -108,6 +100,38 @@ pub fn compress_stream(
     Ok(header)
 }
 
+/// Read `input` in rounds and run `work` on the blocks of each round, on all cores. `finish` gets
+/// the data of the round and the results, in order.
+pub(crate) fn compress_rounds<T: Send>(
+    mut input: impl Read,
+    block_size: usize,
+    codecs: Try,
+    work: impl Fn(&[u8], &[Codec]) -> T + Sync,
+    mut finish: impl FnMut(&[u8], Vec<T>) -> Result<()>,
+) -> Result<()> {
+    let candidates = match &codecs {
+        Try::Default => &[Codec::Raw, Codec::Lz77][..],
+        Try::All => &Codec::ALL,
+        Try::Only(codec) => std::slice::from_ref(codec),
+    };
+    let threads = threads();
+    let round_len = blocks_per_round(threads, block_size) * block_size;
+    let mut data = Vec::new();
+    loop {
+        data.clear();
+        (&mut input)
+            .take(round_len as u64)
+            .read_to_end(&mut data)
+            .map_err(read_error)?;
+        let blocks: Vec<_> = data.chunks(block_size).collect();
+        let results = parallel(blocks.len(), threads, |i| work(blocks[i], candidates));
+        finish(&data, results)?;
+        if data.len() < round_len {
+            return Ok(()); // the end of the input
+        }
+    }
+}
+
 /// `compress_stream` for data in memory.
 pub fn compress(data: &[u8], block_size: usize, codecs: Try) -> Result<(Vec<u8>, Vec<BlockInfo>)> {
     let mut archive = Cursor::new(Vec::new());
@@ -118,7 +142,7 @@ pub fn compress(data: &[u8], block_size: usize, codecs: Try) -> Result<(Vec<u8>,
     Ok((archive.into_inner(), infos))
 }
 
-fn compress_block(block: &[u8], candidates: &[Codec]) -> (Vec<u8>, BlockInfo) {
+pub(crate) fn compress_block(block: &[u8], candidates: &[Codec]) -> (Vec<u8>, BlockInfo) {
     let bodies: Vec<_> = candidates
         .iter()
         .map(|&codec| (codec, encode(codec, block)))
@@ -148,37 +172,48 @@ pub fn decompress_stream(
     mut output: impl Write,
 ) -> Result<Header> {
     let mut reader = Reader::new(input, size)?;
-    let threads = threads();
-    let per_round = blocks_per_round(threads, reader.header.block_size);
     let mut hash = Sha256::new();
-    let mut done = 0; // blocks
-    loop {
-        let mut round = Vec::new();
-        while round.len() < per_round
-            && let Some((codec, body_len)) = reader.next_block()?
-        {
-            let original_len = reader.header.block_length(done + round.len());
-            round.push((codec, reader.read_body(body_len)?, original_len));
-        }
-        if round.is_empty() {
-            break;
-        }
-        let results = parallel(round.len(), threads, |i| {
-            let (codec, body, original_len) = &round[i];
-            decompress_block(*codec, body, *original_len)
-        });
-        for block in results {
-            let block = block?; // in order, so the first damaged block is the one reported
-            hash.update(&block);
-            output.write_all(&block).map_err(write_error)?;
-        }
-        done += round.len();
-    }
+    let block_size = reader.header.block_size;
+    restore_rounds(
+        block_size,
+        || reader.read_block(),
+        |block| {
+            hash.update(block);
+            output.write_all(block).map_err(write_error)
+        },
+    )?;
     if reader.header.sha256[..] != hash.finalize()[..] {
         return bad("SHA-256 mismatch: reconstructed content differs from stored digest");
     }
     output.flush().map_err(write_error)?;
     Ok(reader.header)
+}
+
+/// Restore the blocks that `next` gives, on all cores, and pass them to `write` in order.
+pub(crate) fn restore_rounds(
+    block_size: usize,
+    mut next: impl FnMut() -> Result<Option<Stored>>,
+    mut write: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<()> {
+    let threads = threads();
+    let per_round = blocks_per_round(threads, block_size);
+    let mut done = 0; // blocks
+    loop {
+        let mut round = Vec::new();
+        while round.len() < per_round
+            && let Some(block) = next()?
+        {
+            round.push(block);
+        }
+        if round.is_empty() {
+            return Ok(());
+        }
+        let results = parallel(round.len(), threads, |i| restore_block(&round[i], done + i));
+        for block in results {
+            write(&block?)?; // in order, so the first damaged block is the one reported
+        }
+        done += round.len();
+    }
 }
 
 /// `decompress_stream` for an archive in memory.
@@ -188,13 +223,20 @@ pub fn decompress(archive: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn decompress_block(codec: Codec, body: &[u8], len: usize) -> Result<Vec<u8>> {
+fn restore_block(block: &Stored, i: usize) -> Result<Vec<u8>> {
+    let (body, len) = (&block.body, block.original_len);
     let mut out = Vec::new();
-    match codec {
-        Codec::Raw => out.extend(body), // unpack checked its length
+    match block.codec {
+        Codec::Raw => out.extend(body), // the length was checked before
         Codec::Huffman => huffman::decode(body, len, &mut out)?,
         Codec::Lzw => lzw::decode(body, len, &mut out)?,
         Codec::Lz77 => lz77::decode(body, len, &mut out)?,
+    }
+    if block
+        .sha256
+        .is_some_and(|sum| sum[..] != Sha256::digest(&out)[..])
+    {
+        return bad(format!("block {i}: checksum does not match"));
     }
     Ok(out)
 }

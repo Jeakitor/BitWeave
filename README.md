@@ -17,7 +17,7 @@ The design splits a file into independent blocks, compresses each one with its o
 | Command-line tool | done |
 | Benchmarks | done for v1 and v2 ([results](docs/benchmarks/results-2026-12-23-v2.md)) |
 | Rust version | core and command done, same archives as the Python version ([plan](docs/architecture/rust-core-proposal.md)) |
-| Folders and several files per archive | planned ([format](docs/architecture/format-v3-proposal.md)) |
+| Folders and several files per archive | in development: [format](docs/architecture/bitweave-v3.md) done, command not yet |
 | GUI | not started |
 
 "Done" means implemented with passing tests.
@@ -47,6 +47,7 @@ bitweave/huffman.py  canonical Huffman codec
 bitweave/lzw.py      12-bit LZW codec
 bitweave/lz77.py     LZ77 + Huffman codec
 bitweave/archive.py  binary format, validation, bounded file reading, errors
+bitweave/folder.py   format version 3 for folders (not used by the command yet)
 bitweave/engine.py   block splitting, adaptive codec selection, SHA-256 check
 bitweave/cli.py      command-line tool
 bench/               benchmark dataset and runner

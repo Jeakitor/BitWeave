@@ -4,25 +4,28 @@
     python tests/compare.py <path to the pipe program> [seconds] [seed]
 
 Compressing must give the same bytes, and damaged archives the same result or the same error.
+Half of the time goes to single files (format version 2), half to folders (version 3).
 """
 
 import base64
 import os
+import posixpath
 import random
 import struct
 import subprocess
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
-from bitweave import engine                                     # noqa: E402
+from bitweave import engine, folder                             # noqa: E402
 from bitweave.archive import ArchiveError, SizeLimitError       # noqa: E402
 from test_v1_compat import SAMPLES                              # noqa: E402
 
 DEFAULT, ALL, DECOMPRESS = 4, 5, 6  # operations of examples/pipe.rs; 0..3 force one codec
+FILES = 10  # added to them for version 3
 KINDS = {ArchiveError: b"A", SizeLimitError: b"S", ValueError: b"V"}
 
 
@@ -42,8 +45,21 @@ class Rust:
         return status, pipe.stdout.read(size)
 
 
+def pack_files(entries):
+    return b"".join(struct.pack(folder.ENTRY_FORMAT, e.kind, len(e.data), e.modified,
+                                len(e.name.encode())) + e.name.encode() + e.data
+                    for e in entries) + b"."
+
+
 def python(operation, data, block_size=0):
+    """`data` is a list of entries when compressing for version 3."""
     try:
+        if operation == FILES + DECOMPRESS:
+            return b"=", pack_files(folder.decompress(data))
+        if operation >= FILES:
+            operation -= FILES
+            force = operation if operation < DEFAULT else None
+            return b"=", folder.compress(data, block_size, force, operation == ALL)
         if operation == DECOMPRESS:
             return b"=", engine.decompress(data)
         force = operation if operation < DEFAULT else None
@@ -54,8 +70,11 @@ def python(operation, data, block_size=0):
 
 def check(rust, operation, data, block_size=0):
     """Return the common answer, or save the input and stop if there is none."""
-    ours, theirs = python(operation, data, block_size), rust.call(operation, data, block_size)
-    if operation == DECOMPRESS and ours[0] == b"S" and theirs[0] in b"AS":
+    ours = python(operation, data, block_size)
+    if isinstance(data, list):
+        data = pack_files(data)
+    theirs = rust.call(operation, data, block_size)
+    if operation % FILES == DECOMPRESS and ours[0] == b"S" and theirs[0] in b"AS":
         return ours  # Rust has a higher size limit, so it may find another reason to refuse
     if ours != theirs:
         Path("difference.tmp").write_bytes(data)
@@ -99,6 +118,72 @@ def damage(r, archive):
     return bytes(data)
 
 
+def random_files(r):
+    parts = ["a", "b", "B", "a!", "a.txt", "Ordner", "\u00fc", "\U0001f600", " ", "-", "NUL", "a\\b"]
+    if r.randrange(8) == 0:
+        parts += ["", ".", "..", "\0", "a/"]  # not allowed
+    entries = []
+    for _ in range(r.choice((0, 1, 2, 5, 12, 60))):
+        name = "/".join(r.choices(parts, k=r.choice((1, 1, 2, 3, 5))))
+        if r.randrange(4) or not entries:
+            name += f"_{len(entries)}"  # mostly no conflicts
+        kind = r.choice((folder.FILE, folder.FILE, folder.EXECUTABLE, folder.EMPTY_FOLDER))
+        data = b"" if kind == folder.EMPTY_FOLDER else random_data(r)[:r.choice((0, 9, 1024, 20000))]
+        entries.append(folder.Entry(name, kind, r.choice((0, -1, r.randrange(-2**63, 2**63))), data))
+    return entries
+
+
+def assert_safe(files):
+    """Judge accepted names without using BitWeave's own rules."""
+    names, taken, pos = [], set(), 0
+    while files[pos:] != b".":
+        _, size, _, length = struct.unpack_from(folder.ENTRY_FORMAT, files, pos)
+        pos += struct.calcsize(folder.ENTRY_FORMAT)
+        names.append(files[pos:pos + length].decode())
+        pos += length + size
+    for name in names:
+        path = posixpath.join("/target", name)
+        assert posixpath.normpath(path) == path and path.startswith("/target/"), name
+        assert "\0" not in name and path not in taken, name
+        taken.add(path)
+    for name in names:
+        for parent in PurePosixPath("/target", name).parents:
+            assert str(parent) not in taken, name
+
+
+def forge(r, archive):
+    """Change the list or the header, then correct the checksum, as an attacker would."""
+    block_size, listing, end = folder.read_list(archive)
+    changed = bytearray(listing)
+    counts = struct.calcsize(folder.COUNTS_FORMAT)
+    first_entry = counts + struct.unpack_from("<I", listing)[0] * struct.calcsize(folder.BLOCK_FORMAT)
+    for _ in range(r.choice((1, 1, 2))):
+        start = r.choice((0, counts, first_entry, first_entry))
+        if start >= len(changed):
+            start = 0
+        i = r.randrange(start, len(changed))
+        kind = r.randrange(7)
+        if kind == 0:
+            changed[i] ^= 1 << r.randrange(8)
+        elif kind == 1:
+            changed[i] = r.choice(b"/.\0a\xff") if r.randrange(2) else r.randrange(4)
+        elif kind == 2:
+            changed[i] = (changed[i] + r.choice((-1, 1))) % 256
+        elif kind == 3 and len(changed) > counts + 4:
+            del changed[max(i, counts):max(i, counts) + r.choice((1, 19, 37))]
+        elif kind == 4:
+            changed[i:i] = r.choice((b"/", b"../", b"\0", r.randbytes(3)))
+        elif kind == 5:
+            changed += r.randbytes(r.choice((1, 20)))
+        elif r.randrange(4) == 0:
+            block_size = r.choice((1023, 1024, 4096, 1 << 20, (1 << 20) + 1))
+    bodies = archive[folder.HEADER_SIZE:end]
+    if r.randrange(8) == 0:
+        bodies = bodies[:-1] if r.randrange(2) else bodies + b"x"
+    changed = bytes(changed)
+    return folder.seal(block_size, bodies, changed, folder.join_blocks([(0, changed)]))
+
+
 def main():
     rust = Rust(sys.argv[1])
     seconds = float(sys.argv[2]) if len(sys.argv) > 2 else 20
@@ -111,32 +196,56 @@ def main():
         assert status == b"=", name
     for size in (0, 1023, (1 << 20) + 1):
         assert check(rust, DEFAULT, b"x", size)[0] == b"V"
-    files = 0
+    files_run = 0
     source = b"".join(p.read_bytes() for p in sorted((ROOT / "bitweave").glob("*.py")))
     for operation in range(DECOMPRESS):
         for block_size in (1024, 262144):
-            files += check(rust, operation, source, block_size)[0] == b"="
+            files_run += check(rust, operation, source, block_size)[0] == b"="
 
-    trips = broken = accepted = 0
+    trips = broken = accepted = forged = forged_accepted = 0
     messages = set()
+
+    def broken_archive(operation, archive):
+        status, result = check(rust, operation, archive)
+        if status != b"=":
+            messages.add("".join(c for c in result.decode() if not c.isdigit()))
+        return status, result
+
     while time.monotonic() < end:
-        data = random_data(r)
         operation = r.randrange(DECOMPRESS)
-        _, archive = check(rust, operation, data, r.choice((1024, 4096, 262144)))
-        assert check(rust, DECOMPRESS, archive) == (b"=", data)
+        block_size = r.choice((1024, 4096, 262144))
+        if trips % 2:
+            data, files = random_data(r), 0
+        else:
+            data, files = random_files(r), FILES
         trips += 1
+        status, archive = check(rust, files + operation, data, block_size)
+        if status == b"V":  # names that are not allowed
+            messages.add("".join(c for c in archive.decode() if not c.isdigit()))
+            continue
+        status, restored = check(rust, files + DECOMPRESS, archive)
+        assert status == b"="
+        if files:
+            data = pack_files(sorted(data, key=lambda e: folder.order(e.name.encode())))
+        assert restored == data
         for _ in range(20):
-            status, result = check(rust, DECOMPRESS, damage(r, archive))
+            status, result = broken_archive(files + DECOMPRESS, damage(r, archive))
             broken += 1
             if status == b"=":
                 accepted += 1
                 assert result == data, "a damaged archive gave wrong data"
-            else:
-                messages.add("".join(c for c in result.decode() if not c.isdigit()))
-    print(f"seed {seed}: {files} source runs, {trips} random inputs and {broken} damaged archives: "
-          f"no difference. {accepted} damaged ones still gave the right data. "
+        for _ in range(20 if files else 0):
+            status, result = broken_archive(FILES + DECOMPRESS, forge(r, archive))
+            forged += 1
+            if status == b"=":
+                forged_accepted += 1
+                assert_safe(result)
+    print(f"seed {seed}: {files_run} source runs, {trips} random inputs, {broken} damaged and "
+          f"{forged} forged archives: no difference. {accepted} damaged ones still gave the right "
+          f"data, {forged_accepted} forged ones were valid. "
           f"{len(messages)} kinds of error message seen.")
-
+    if "--messages" in sys.argv:
+        print(*sorted(messages), sep="\n")
 
 if __name__ == "__main__":
     main()

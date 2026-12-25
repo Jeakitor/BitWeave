@@ -1,6 +1,6 @@
 # Proposal: archive format v3 for folders and several files
 
-Status: **accepted**, 2026-12-25, with all six recommendations under [Decisions](#decisions) (D39). Nothing here is built yet.
+Status: **accepted**, 2026-12-25, with all six recommendations under [Decisions](#decisions) (D39). Step 1, the format, is built and specified in [bitweave-v3.md](bitweave-v3.md). The commands are not.
 
 ## Summary
 
@@ -96,7 +96,7 @@ And for each entry:
 | 2 | length of the name |
 | n | name in UTF-8, parts separated by `/` |
 
-- Entries are sorted by the bytes of their names, and no name appears twice. File contents follow in the same order.
+- Entries are sorted by the bytes of their names, and no name appears twice. (Built with one change: `/` comes before every other character, so a folder's content stays together and hostile names are quick to check.) File contents follow in the same order.
 - All blocks except the last are full. Their total length is the sum of the file sizes.
 - The list is compressed like a version 2 archive body: blocks of 1 MiB, each with codec and length in front.
 - Header, blocks and list must fill the archive exactly, so nothing can be hidden in between.
