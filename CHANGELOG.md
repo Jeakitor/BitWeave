@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0 (in development)
+
+- New `bitweave` command written in Rust: one program that does not need Python and uses all processor cores. It writes the same archives as the Python version, which stays as the reference.
+
 ## 0.1.1 (not released yet)
 
 - `compress` checks that the new archive restores the input before writing it. This took about 9 % more time in our test.

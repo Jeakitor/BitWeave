@@ -223,9 +223,12 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Known limits:** the check happens before writing, so it does not catch disk faults. After a power cut the new file could be incomplete, because the data is not forced onto the disk before the rename.
 
 ### D36 — Rust version of the core
-- **Date:** 2026-12-24 · **Status:** accepted (owner, 2026-12-24); step 1 of 5 implemented
+- **Date:** 2026-12-24 · **Status:** accepted (owner, 2026-12-24); steps 1 and 2 of 5 implemented
 - **Problem:** Python makes BitWeave slow, and people need Python to use it.
 - **Decision:** write the whole core in Rust, not only the slow parts. The Python version stays as the readable reference, and both must write the same bytes. Plan: [Rust version](../architecture/rust-core-proposal.md).
 - **Dependency:** `sha2` for SHA-256, which brings in nine small packages, all under MIT or Apache 2.0. All compression code stays our own, and `unsafe` code is forbidden in ours.
 - **Nasty input:** the match search uses a hash table. With a fixed hash, a prepared 1 MB file took a test version 13 seconds. The hash now uses a random number on every run, which changes the speed but never the output.
-- **Checks:** `rust/tests/compare.py` sends random and damaged data to both versions and stops at the first difference. GitHub runs it on Linux, Windows and macOS.
+- **Checks:** `rust/tests/compare.py` sends random and damaged data to both versions and stops at the first difference. GitHub runs it on Linux, Windows and macOS. `tests/test_cli.py` runs against both commands.
+- **Several cores:** blocks are compressed and restored in rounds of 2 MiB per thread and always joined in order, so the number of threads never changes the archive.
+- **Differences from the Python command:** no shortened options, other wording for system errors, and hard links to the input are not refused because replacing one leaves the input intact.
+- **Ctrl+C:** handled with the `ctrlc` package (accepted by the owner, 2026-12-24), because Rust's standard library cannot catch it. Without it, 4 of 40 stops left a temporary file. Version 3.4.7 is used on purpose: 3.5 needs extra tools to build with the GNU toolchain on Windows. Its helper packages are also under MIT or Apache 2.0.

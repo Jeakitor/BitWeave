@@ -1,6 +1,6 @@
 """Check that the Rust and the Python version of BitWeave behave the same.
 
-    cargo build --release --example pipe
+    cargo build --release --bins --examples
     python tests/compare.py <path to the pipe program> [seconds] [seed]
 
 Compressing must give the same bytes, and damaged archives the same result or the same error.

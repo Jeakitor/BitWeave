@@ -16,7 +16,7 @@ The design splits a file into independent blocks, compresses each one with its o
 | Engine with adaptive block selection | done |
 | Command-line tool | done |
 | Benchmarks | done for v1 and v2 ([results](docs/benchmarks/results-2026-12-23-v2.md)) |
-| Rust version | core library done and matches the Python version; command not started ([plan](docs/architecture/rust-core-proposal.md)) |
+| Rust version | core and command done, same archives as the Python version; no download yet ([plan](docs/architecture/rust-core-proposal.md)) |
 | GUI | not started |
 
 "Done" means implemented with passing tests.
@@ -50,7 +50,7 @@ bitweave/engine.py   block splitting, adaptive codec selection, SHA-256 check
 bitweave/cli.py      command-line tool
 bench/               benchmark dataset and runner
 tests/               unittest suite
-rust/                faster Rust version of the core (not in a release yet)
+rust/                faster Rust version (not in a release yet)
 ```
 
 Archive: 53-byte header (magic, version, block size, original size, block count, SHA-256), then per block `codec | body_len | body`. Full spec: [version 2](docs/architecture/bitweave-v2.md), which builds on [version 1](docs/architecture/bitweave-v1.md).
@@ -91,6 +91,14 @@ If the `bitweave` command is not found, use `py -m bitweave` instead. That also 
 
 Exit codes: 0 success, 1 file or system error, 2 bad arguments, 3 malformed or damaged archive, 4 size limit exceeded, 5 a new archive failed its check (a bug in BitWeave), 130 stopped with Ctrl+C.
 
+### Rust version
+
+The same command as one program that does not need Python. It uses all processor cores. There is no download yet: with [Rust](https://rust-lang.org/tools/install) installed, run `cargo build --release` in the `rust` folder. The program is then `target/release/bitweave`.
+
+On one laptop (12 threads) it compresses a 64 MiB test file in 0.65 seconds and restores it in 0.2, including reading, writing and checking.
+
+Differences from the Python version: options cannot be shortened, system error messages are worded differently, and a hard link to the input may be replaced (the input keeps its data).
+
 ## Results so far
 
 13 small files, default settings, one machine:
@@ -98,9 +106,9 @@ Exit codes: 0 success, 1 file or system error, 2 bad arguments, 3 malformed or d
 - Source code: about 4.6 times smaller. Tables: 4.1. Text: 3.5.
 - Program files: about 2 times smaller.
 - Random or already compressed data: practically unchanged, and never more than 100 bytes larger in this test.
-- Compress about 1.5 to 2 MB/s, decompress about 20 MB/s.
+- Compress about 1.5 to 2 MB/s, decompress about 20 MB/s (Python version).
 - Against the `gzip` program: the same total size, within 0.1 %. Smaller on source code, tables and long text; larger on program files and mixed data.
-- Python's built-in gzip, which is compiled C code, compresses about 45 times as fast and decompresses about 44 times as fast.
+- Compared with the Python version, Python's built-in gzip, which is compiled C code, compresses about 45 times as fast and decompresses about 44 times as fast.
 
 The default block size is 256 KiB. Larger blocks give smaller archives but need more memory to compress: about 11 MiB with 64 KiB blocks, 35 MiB with the default and 133 MiB with 1 MiB blocks. Details and limits: [results](docs/benchmarks/results-2026-12-23-v2.md) and [comparison with ZIP and gzip](docs/benchmarks/comparison-2026-12-24.md).
 
@@ -124,9 +132,11 @@ The Rust version is checked against the Python one. In the `rust` folder:
 
 ```
 cargo test
-cargo build --release --example pipe
+cargo build --release --bins --examples
 py tests/compare.py target/release/examples/pipe
 ```
+
+`tests/test_cli.py` tests the Rust command instead of the Python one if the environment variable `BITWEAVE_PROGRAM` holds its path.
 
 ## Requirements
 

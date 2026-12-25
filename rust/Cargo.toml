@@ -14,4 +14,5 @@ unsafe_code = "forbid"
 codegen-units = 1
 
 [dependencies]
+ctrlc = "~3.4.7" # 3.5 needs extra tools to build with the GNU toolchain on Windows
 sha2 = "0.11.3"

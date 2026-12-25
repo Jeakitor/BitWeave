@@ -24,6 +24,10 @@ impl Codec {
     /// In id order. On equal size the earlier codec wins.
     pub const ALL: [Codec; 4] = [Codec::Raw, Codec::Huffman, Codec::Lzw, Codec::Lz77];
 
+    pub fn name(self) -> &'static str {
+        ["raw", "huffman", "lzw", "lz77"][self as usize]
+    }
+
     fn from_id(id: u8, version: u8) -> Option<Codec> {
         let known = if version == 1 {
             &Self::ALL[..3]

@@ -51,8 +51,12 @@ jobs:
       - name: Run the Rust tests
         run: cargo test --locked
         working-directory: rust
-      - name: Build the comparison helper
-        run: cargo build --release --locked --example pipe
+      - name: Build the command and the comparison helper
+        run: cargo build --release --locked --bins --examples
         working-directory: rust
       - name: Compare with the Python version
         run: python rust/tests/compare.py rust/target/release/examples/pipe 30
+      - name: Run the command-line tests with the Rust command
+        run: python -m unittest tests/test_cli.py
+        env:
+          BITWEAVE_PROGRAM: rust/target/release/bitweave

@@ -1,11 +1,17 @@
+"""Tests of the command line. They run the Python version, or the program named in the environment
+variable BITWEAVE_PROGRAM, such as the Rust version: both must behave the same.
+"""
+
 import contextlib
 import hashlib
 import io
 import os
 import random
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -13,6 +19,10 @@ from bitweave import archive as A
 from bitweave import __version__, cli, engine
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PROGRAM = os.environ.get("BITWEAVE_PROGRAM")
+if PROGRAM:
+    PROGRAM = os.path.abspath(PROGRAM)
+python_only = unittest.skipIf(PROGRAM, "replaces parts of the Python version")
 TEXT = b"The quick brown fox jumps over the lazy dog. " * 60  # 2700 bytes
 
 
@@ -35,9 +45,18 @@ class CliCase(unittest.TestCase):
             return f.read()
 
     def run_cli(self, *argv):
+        if PROGRAM:
+            r = subprocess.run([PROGRAM, *argv], capture_output=True, encoding="utf-8", timeout=60)
+            return r.returncode, r.stdout, r.stderr
+        return self.run_python(*argv)
+
+    def run_python(self, *argv):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(list(argv))
+            try:
+                code = cli.main(list(argv))
+            except SystemExit as e:  # argparse
+                code = e.code
         return code, out.getvalue(), err.getvalue()
 
 
@@ -63,8 +82,8 @@ class TestCompressDecompress(CliCase):
         for argv, code in ((["compress", src, src + ".bwv"], 0),
                            (["decompress", src + ".bwv", src + ".out"], 0),
                            (["decompress", src, src + ".bad"], 3)):
-            r = subprocess.run([sys.executable, "-m", "bitweave", *argv], cwd=ROOT,
-                               capture_output=True, timeout=60)
+            command = [PROGRAM] if PROGRAM else [sys.executable, "-m", "bitweave"]
+            r = subprocess.run([*command, *argv], cwd=ROOT, capture_output=True, timeout=60)
             self.assertEqual(r.returncode, code, r.stderr)
             self.assertNotIn(b"Traceback", r.stderr)
         self.assertEqual(self.read("naïve 文.txt.out"), TEXT)
@@ -84,6 +103,21 @@ class TestCompressDecompress(CliCase):
                  ("raw", "huffman", "lzw", "lz77")[b.codec]] for i, b in enumerate(infos)]
         self.assertEqual(rows[1:-1], want)
 
+    @unittest.skipUnless(PROGRAM, "compares another program with the Python version")
+    def test_same_as_python(self):
+        for name, data in {"empty": b"", "text": TEXT * 20, "zeros": bytes(300_000),
+                           "random": random.Random(6).randbytes(5000)}.items():
+            src = self.write(name, data)
+            for flags in ([], ["--report", "--block-size", "4096"], ["--report", "--all-codecs"]):
+                with self.subTest(name, flags=flags):
+                    results = []
+                    for run in (self.run_python, self.run_cli):
+                        results.append([run("compress", src, self.path("a"), "--overwrite", *flags),
+                                        self.read("a"), run("inspect", self.path("a")),
+                                        run("decompress", self.path("a"), self.path("b"), "--overwrite")])
+                    self.assertEqual(*results)
+
+    @python_only
     def test_size_summary(self):
         self.assertEqual(cli.size_summary(0, 53), "0 -> 53 bytes, ratio n/a, saved n/a")
         self.assertEqual(cli.size_summary(200, 100), "200 -> 100 bytes, ratio 2.000, saved 50.00%")
@@ -132,6 +166,13 @@ class TestFailures(CliCase):
         self.assertEqual(sorted(os.listdir(self.dir)), ["a.bwv", "old"])
         self.assertEqual(self.read("old"), b"keep me")
 
+    def test_archive_size_must_fit_its_header(self):
+        arc = engine.compress(TEXT, 1024)[0]
+        for wrong in (arc[:60], arc + bytes(20000), arc[:10], b""):
+            code, _, err = self.run_cli("inspect", self.write("a.bwv", wrong))
+            self.assertEqual(code, 3)
+            self.assertIn("bad archive: file ", err)
+
     def test_cli03_input_over_limit(self):
         with open(self.path("big"), "wb") as f:
             f.truncate(A.MAX_ORIGINAL + 1)
@@ -153,6 +194,7 @@ class TestFailures(CliCase):
             self.assertEqual(self.run_cli(*argv, self.path("out"), "--overwrite")[0], 0)
             self.assertEqual(self.read("out"), want)
 
+    @python_only
     def test_new_archive_is_checked_before_writing(self):
         src = self.write("in", TEXT)
         self.write("out", b"keep me")
@@ -169,15 +211,23 @@ class TestFailures(CliCase):
     def test_input_and_output_must_differ(self):
         src = self.write("in", TEXT)
         arc = self.write("a.bwv", engine.compress(TEXT)[0])
-        os.link(src, self.path("link"))  # the same file under a second name
         for argv in (("compress", src, src), ("decompress", arc, arc),
-                     ("compress", src, os.path.join(self.dir, ".", "in")),
-                     ("compress", src, self.path("link"))):
+                     ("compress", src, os.path.join(self.dir, ".", "in"))):
             for flags in ((), ("--overwrite",)):
                 with self.subTest(argv + flags):
                     code, _, err = self.run_cli(*argv, *flags)
                     self.assertEqual(code, 1)
                     self.assertIn("same file", err)
+        self.assertEqual(self.read("in"), TEXT)
+
+    def test_hard_link_to_the_input_never_harms_it(self):
+        src = self.write("in", TEXT)
+        os.link(src, self.path("link"))  # the same file under a second name
+        self.assertEqual(self.run_cli("compress", src, self.path("link"))[0], 1)
+        code, _, err = self.run_cli("compress", src, self.path("link"), "--overwrite")
+        if not PROGRAM:  # the Rust version may replace the link, which leaves the input alone
+            self.assertEqual(code, 1)
+            self.assertIn("same file", err)
         self.assertEqual(self.read("in"), TEXT)
 
     def test_bad_paths(self):
@@ -194,6 +244,7 @@ class TestFailures(CliCase):
                 self.assertTrue(err.startswith("bitweave: "), err)
         self.assertEqual(sorted(os.listdir(self.dir)), ["folder", "in"])
 
+    @python_only
     def test_failed_or_interrupted_write_leaves_no_partial_output(self):
         src = self.write("in", TEXT)
         self.write("out", b"keep me")
@@ -207,18 +258,46 @@ class TestFailures(CliCase):
         self.assertEqual(sorted(os.listdir(self.dir)), ["in", "out"])
         self.assertEqual(self.read("out"), b"keep me")
 
+    @unittest.skipUnless(PROGRAM, "the Python version is tested with a simulated Ctrl+C")
+    def test_ctrl_c_leaves_nothing_behind(self):
+        src = self.write("in", random.Random(7).randbytes(32 << 20))
+        windows = os.name == "nt"
+        stopped = 0
+        for attempt in range(12):
+            self.write("out", b"keep me")
+            p = subprocess.Popen(
+                [PROGRAM, "compress", src, self.path("out"), "--overwrite"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if windows else 0)
+            time.sleep(0.1)  # let it start
+            if attempt % 3:  # mostly stop it while it writes the output
+                while p.poll() is None and len(os.listdir(self.dir)) == 2:
+                    pass
+            if p.poll() is None:
+                # Windows can send only Ctrl+Break to one program; both are handled the same way
+                p.send_signal(signal.CTRL_BREAK_EVENT if windows else signal.SIGINT)
+            err = p.communicate(timeout=60)[1]
+            self.assertIn(p.returncode, (0, 130))
+            self.assertEqual(sorted(os.listdir(self.dir)), ["in", "out"])
+            if p.returncode == 130:
+                stopped += 1
+                self.assertEqual(err.strip(), b"bitweave: stopped")
+            size = os.path.getsize(self.path("out"))
+            self.assertTrue(size == 7 or size > 32 << 20, size)  # the old output or all of the new
+        self.assertGreater(stopped, 0)
+
     def test_version(self):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as cm:
-            cli.main(["--version"])
-        self.assertEqual((cm.exception.code, out.getvalue()), (0, f"bitweave {__version__}\n"))
+        code, out, _ = self.run_cli("--version")
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"^bitweave \d+\.\d+\.\d+\S*\n$")
+        if not PROGRAM:
+            self.assertEqual(out, f"bitweave {__version__}\n")
 
     def test_usage_errors_exit_2(self):
         for argv in ([], ["compress", "a"], ["compress", "a", "b", "--block-size", "1023"],
                      ["compress", "a", "b", "--block-size", "64K"]):
-            with self.subTest(argv), self.assertRaises(SystemExit) as cm:
-                self.run_cli(*argv)
-            self.assertEqual(cm.exception.code, 2)
+            with self.subTest(argv):
+                self.assertEqual(self.run_cli(*argv)[0], 2)
 
 
 if __name__ == "__main__":

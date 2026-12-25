@@ -1,10 +1,22 @@
 # Plan: a Rust version of BitWeave
 
-Status: accepted by the owner, 2026-12-24 (D36). Step 1 is done; steps 2 to 5 are not started.
+Status: accepted by the owner, 2026-12-24 (D36). Steps 1 and 2 are done; steps 3 to 5 are not started.
 
 ## Result of step 1
 
 The library in `rust/` writes the same bytes as the Python version and gives the same error messages for damaged archives. Measured like the speed test below, but with SHA-256 and the archive format included, on 1 thread: 45 MB/s to compress and 294 MB/s to decompress.
+
+## Result of step 2
+
+The `bitweave` command in Rust passes the same command-line tests as the Python one and prints the same results. It is one file of 1.4 MB. Median of 3 to 5 runs on one Windows laptop with 12 threads, including starting, reading, checking and writing:
+
+| Input | Compress | Memory | Decompress | Memory |
+|---|---|---|---|---|
+| Source code, 5 MB | 0.058 s | 43 MiB | 0.022 s | 15 MiB |
+| Mixed, 64 MiB | 0.65 s | 170 MiB | 0.20 s | 105 MiB |
+| Random, 64 MiB | 1.21 s | 214 MiB | 0.22 s | 150 MiB |
+
+Ctrl+C stops it with exit code 130 and removes the unfinished file, as in the Python version.
 
 The rest of this page is the plan as it was accepted.
 
