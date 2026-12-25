@@ -47,7 +47,7 @@ class TestRoundTrip(unittest.TestCase):
     def test_files_come_back_in_order(self):
         for block_size in (1024, 262144):
             for options in ({}, {"all_codecs": True}, {"force": 0}):
-                result = F.decompress(F.compress(FILES, block_size, **options))
+                result = F.decompress(F.compress(FILES, block_size, **options)[0])
                 self.assertEqual([e.name for e in result], SORTED)
                 self.assertEqual(sorted(result), sorted(FILES))
 
@@ -56,12 +56,12 @@ class TestRoundTrip(unittest.TestCase):
 
     def test_nothing_and_only_empty_files(self):
         for entries in ([], [F.Entry("a", F.FILE, 0), F.Entry("b", F.FILE, 0)]):
-            self.assertEqual(F.decompress(F.compress(entries)), entries)
+            self.assertEqual(F.decompress(F.compress(entries)[0]), entries)
 
     def test_example_stays_readable(self):
         archive = base64.b64decode(EXAMPLE)
         self.assertEqual(sorted(F.decompress(archive)), sorted(FILES))
-        self.assertEqual(F.compress(FILES, 1024), archive)
+        self.assertEqual(F.compress(FILES, 1024)[0], archive)
 
 
 class TestNames(unittest.TestCase):
@@ -82,7 +82,7 @@ class TestNames(unittest.TestCase):
         # Some of these cannot be stored on Windows. Restoring checks that, not the format.
         names = ["...", "..a", "a..", " ", "C:\\x", "NUL", "\u00fc", "\U0001f600", "a\nb", "-x"]
         entries = [F.Entry(n, F.FILE, 0) for n in names]
-        self.assertEqual(sorted(F.decompress(F.compress(entries))), sorted(entries))
+        self.assertEqual(sorted(F.decompress(F.compress(entries)[0])), sorted(entries))
 
     def test_same_name_twice(self):
         self.check(["a", "a"], "entry 1: name appears twice")
@@ -107,14 +107,14 @@ class TestNames(unittest.TestCase):
 
     def test_longest_name(self):
         entries = [F.Entry("a" * 65535, F.FILE, 0)]
-        self.assertEqual(F.decompress(F.compress(entries)), entries)
+        self.assertEqual(F.decompress(F.compress(entries)[0]), entries)
         with self.assertRaisesRegex(ValueError, "name too long"):
             F.compress([F.Entry("a" * 65536, F.FILE, 0)])
 
 
 class TestDamage(unittest.TestCase):
     def test_every_changed_or_missing_byte_is_noticed(self):
-        archive = F.compress(FILES, 1024)
+        archive, _ = F.compress(FILES, 1024)
         for i in range(len(archive)):
             for damaged in (archive[:i] + bytes([archive[i] ^ 1]) + archive[i + 1:], archive[:i],
                             archive[:i] + archive[i + 1:]):
@@ -124,7 +124,7 @@ class TestDamage(unittest.TestCase):
             F.decompress(archive + b"\0")
 
     def test_flags_are_kept_for_later(self):
-        archive = bytearray(F.compress(FILES))
+        archive = bytearray(F.compress(FILES)[0])
         archive[5] = 1
         with self.assertRaisesRegex(ArchiveError, "unknown flags 1"):
             F.decompress(bytes(archive))

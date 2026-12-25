@@ -10,6 +10,7 @@ mod lzw;
 
 pub mod archive;
 pub mod engine;
+pub mod files;
 pub mod folder;
 
 use std::fmt;

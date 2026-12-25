@@ -7,7 +7,9 @@ import hashlib
 import io
 import os
 import random
+import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -17,6 +19,7 @@ from unittest import mock
 
 from bitweave import archive as A
 from bitweave import __version__, cli, engine
+from bitweave import folder as F
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROGRAM = os.environ.get("BITWEAVE_PROGRAM")
@@ -251,7 +254,6 @@ class TestFailures(CliCase):
         for argv in (("compress", self.path("missing"), self.path("out")),
                      ("compress", src, self.path("folder"), "--overwrite"),
                      ("compress", src, os.path.join(self.dir, "nowhere", "out")),
-                     ("compress", self.path("folder"), self.path("out")),
                      ("inspect", self.path("missing"))):
             with self.subTest(argv):
                 code, _, err = self.run_cli(*argv)
@@ -332,6 +334,330 @@ class TestFailures(CliCase):
                      ["compress", "a", "b", "--block-size", "64K"]):
             with self.subTest(argv):
                 self.assertEqual(self.run_cli(*argv)[0], 2)
+
+
+def tree(path):
+    """Everything below a folder: contents of files, None for folders."""
+    found = {}
+    for base, folders, names in os.walk(path):
+        for name in folders + names:
+            full = os.path.join(base, name)
+            key = os.path.relpath(full, path).replace(os.sep, "/")
+            found[key] = None
+            if name in names:
+                with open(full, "rb") as f:
+                    found[key] = f.read()
+    return found
+
+
+def forged(*names):
+    """An archive of empty files with a correct checksum, whatever the names are."""
+    listing = struct.pack(F.COUNTS_FORMAT, 0, len(names))
+    for name in names:
+        listing += struct.pack(F.ENTRY_FORMAT, F.FILE, 0, 0, len(name)) + name
+    return F.seal(1024, b"", listing, F.join_blocks([(0, listing)]))
+
+
+class TestFolders(CliCase):
+    def make(self, contents, base="in"):
+        """Create files, and folders where the content is None."""
+        os.mkdir(self.path(base))
+        for name, data in contents.items():
+            path = os.path.join(self.dir, base, name)
+            os.makedirs(path if data is None else os.path.dirname(path), exist_ok=True)
+            if data is not None:
+                with open(path, "wb") as f:
+                    f.write(data)
+        return self.path(base)
+
+    def make_link(self, target, path):
+        if os.name == "nt":  # a junction, since links need special rights on Windows
+            subprocess.run(["cmd", "/c", "mklink", "/J", path, target], check=True,
+                           stdout=subprocess.DEVNULL)
+        else:
+            os.symlink(target, path)
+
+    def fails(self, code, message, *argv):
+        """The command fails and changes nothing."""
+        before = tree(self.dir)
+        result, out, err = self.run_cli(*argv)
+        self.assertEqual((result, out), (code, ""), err)
+        self.assertIn(message, err)
+        self.assertTrue(err.startswith("bitweave: "), err)
+        self.assertEqual(tree(self.dir), before)
+        return err
+
+    CONTENTS = {"a.txt": TEXT, "sub/b.bin": bytes(range(256)) * 20, "sub/deep/er/c": b"",
+                "sub-2/\u00fc \u6587.txt": b"x", "empty": None, "sub/also empty": None}
+
+    def test_round_trip(self):
+        src = self.make(self.CONTENTS)
+        before = tree(src)
+        dates = {"a.txt": 1_600_000_000_123_456_700, "sub/b.bin": 10**18, "sub/deep/er/c": 10**17}
+        for name, ns in dates.items():
+            os.utime(os.path.join(src, name), ns=(ns, ns))
+        code, out, err = self.run_cli("compress", src, self.path("a"), "--block-size", "1024")
+        self.assertEqual((code, err), (0, ""))
+        size = sum(len(data) for data in before.values() if data)
+        self.assertEqual(out[:50], f"4 files and 2 empty folders: {size} -> "
+                                   f"{os.path.getsize(self.path('a'))} bytes, ratio "[:50])
+        for target in ("out", "out2" + os.sep):  # with and without a "/" at the end
+            code, out, err = self.run_cli("decompress", self.path("a"), self.path(target))
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(out, f"4 files and 2 empty folders: {size} bytes restored, "
+                                  "all checksums match\n")
+            self.assertEqual(tree(self.path(target)), before)
+            for name, ns in dates.items():
+                info = os.stat(os.path.join(self.dir, target, name))
+                self.assertLess(abs(info.st_mtime_ns - ns), 2000)  # macOS keeps microseconds
+        self.assertEqual(tree(src), before)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["a", "in", "out", "out2"])
+
+    def test_several_inputs(self):
+        self.make({"x": b"1", "y/z": b"2"})
+        self.write("file", b"3")
+        code, _, err = self.run_cli("compress", self.path("in"), self.path("file"), self.path("a"))
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.run_cli("decompress", self.path("a"), self.path("out"))[0], 0)
+        self.assertEqual(tree(self.path("out")),
+                         {"in": None, "in/x": b"1", "in/y": None, "in/y/z": b"2", "file": b"3"})
+
+    def test_empty_folder_and_overwriting_an_archive(self):
+        src = self.make({})
+        for flags in ([], ["--overwrite"]):
+            code, out, err = self.run_cli("compress", src, self.path("a"), *flags)
+            self.assertEqual((code, err), (0, ""))
+            self.assertTrue(out.startswith("0 files: 0 -> "), out)
+        self.assertEqual(self.run_cli("decompress", self.path("a"), self.path("out"))[0], 0)
+        self.assertEqual(os.listdir(self.path("out")), [])
+
+    def test_inspect(self):
+        src = self.make({"b": TEXT, "a": b"", "c": None})
+        os.utime(os.path.join(src, "b"), (951_782_400, 951_782_400))
+        self.assertEqual(self.run_cli("compress", src, self.path("a"))[0], 0)
+        code, out, _ = self.run_cli("inspect", self.path("a"))
+        self.assertEqual(code, 0)
+        self.assertIn("content     2 files and 1 empty folder\n", out)
+        self.assertIn("\n         2700  2000-02-29 00:00:00  file     b\n", out)
+        self.assertIn("not decoded or checked", out)
+        self.write("evil", F.compress([F.Entry("\x1b[2J\u202ex", F.FILE, -1)])[0])
+        code, out, _ = self.run_cli("inspect", self.path("evil"))
+        self.assertIn("1969-12-31 23:59:59  file     \\u{1b}[2J\\u{202e}x\n", out)
+
+    @unittest.skipUnless(PROGRAM, "compares another program with the Python version")
+    def test_same_as_python(self):
+        src = self.make({**self.CONTENTS, "r": random.Random(9).randbytes(9000), "z": TEXT * 200})
+        for inputs in ([src], [src, self.write("one", b"1")]):
+            for flags in ([], ["--report", "--block-size", "4096"], ["--report", "--all-codecs"]):
+                results = []
+                for name, run in (("p", self.run_python), ("r", self.run_cli)):
+                    results.append([run("compress", *inputs, self.path("a"), "--overwrite", *flags),
+                                    self.read("a"), run("inspect", self.path("a"))])
+                    name = f"{name}{len(inputs)}{len(flags)}"
+                    results[-1] += [run("decompress", self.path("a"), self.path(name)),
+                                    tree(self.path(name))]
+                self.assertEqual(*results)
+
+    def test_links_are_never_followed(self):
+        src = self.make({"a": b"1", "sub/b": b"2"})
+        self.make({"secret": b"outside"}, "other")
+        self.make_link(self.path("other"), os.path.join(src, "sub", "link"))
+        self.make_link(src, os.path.join(src, "circle"))
+        os.mkdir(os.path.join(src, "only"))
+        self.make_link(self.path("other"), os.path.join(src, "only", "link"))
+        code, out, err = self.run_cli("compress", src, self.path("arc"))
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("found a link (use --skip-links", err)
+        self.assertFalse(os.path.exists(self.path("arc")))
+        code, out, err = self.run_cli("compress", src, self.path("arc"), "--skip-links")
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.endswith(", restore checked, 3 links left out\n"), out)
+        self.assertEqual(self.run_cli("decompress", self.path("arc"), self.path("out"))[0], 0)
+        self.assertEqual(tree(self.path("out")), {"a": b"1", "sub": None, "sub/b": b"2", "only": None})
+
+    def test_a_link_as_input_is_followed(self):
+        self.make_link(self.make({"a": b"1"}), self.path("link"))
+        self.assertEqual(self.run_cli("compress", self.path("link"), self.path("arc"))[0], 0)
+        self.assertEqual(self.run_cli("decompress", self.path("arc"), self.path("out"))[0], 0)
+        self.assertEqual(tree(self.path("out")), {"a": b"1"})
+
+    def test_wrong_inputs_and_outputs(self):
+        src = self.make({"a": b"1", "sub/a": b"2"})
+        arc = self.write("arc", F.compress([F.Entry("a", F.FILE, 0, b"new")])[0])
+        text = self.write("text", b"keep me")
+        inner = os.path.join(src, "sub", "a")
+        for flags in ([], ["--overwrite"]):
+            self.fails(1, "cannot be inside", "compress", src, os.path.join(src, "x"), *flags)
+            self.fails(1, "cannot be inside", "compress", text, src, os.path.join(src, "sub", "x"), *flags)
+            self.fails(1, "needs a new name", "decompress", arc, src, *flags)
+            self.fails(1, "needs a new name", "decompress", arc, text, *flags)
+            self.fails(1, "needs a new name", "decompress", arc, arc, *flags)
+            self.fails(1, "not a regular file", "compress", text, src, src, *flags)
+            self.fails(1, "same file", "compress", src, text, text, *flags)
+        self.fails(1, "already exists", "compress", src, arc)
+        self.fails(1, "only a BitWeave archive can", "compress", src, text, "--overwrite")
+        self.fails(1, "only a BitWeave archive can", "compress", src, inner, text, "--overwrite")
+        self.fails(1, "same name: a", "compress", inner, os.path.join(src, "a"), self.path("x"))
+        self.fails(1, "no name of its own", "compress", src, os.path.join(src, "sub", ".."), self.path("x"))
+        self.fails(1, "missing", "compress", src, self.path("missing"), self.path("x"))
+        self.fails(1, "folder does not exist", "compress", src, self.path("no/x"))
+        self.fails(1, "folder does not exist", "decompress", arc, self.path("no/x"))
+
+    def test_hostile_names_never_leave_the_folder(self):
+        for names in ((b"../evil",), (b"/evil",), (b"a", b"a/b"), (b"a/../../evil",), (b"",),
+                      (os.fsencode(self.path("evil")).replace(b"\\", b"/") + b"/../evil",)):
+            with self.subTest(names):
+                self.write("arc", forged(*names))
+                self.fails(3, "bad archive: entry", "decompress", self.path("arc"), self.path("out"))
+
+    @unittest.skipUnless(os.name == "nt", "about names that only Windows treats specially")
+    def test_windows_names(self):
+        evil = self.path("evil")
+        for name in ("..\\evil", evil, evil.replace("\\", "/"), "\\\\server\\share\\x", "C:evil",
+                     "NUL", "x/con.txt", "file:stream", "dot.", "space ", "a/.. /b", "a/.../b",
+                     "com\u00b9", "a\nb", "a?"):
+            with self.subTest(name):
+                entries = [F.Entry("0", F.FILE, 0, b"first"), F.Entry(name, F.FILE, 0, b"x")]
+                self.write("arc", F.compress(entries)[0])
+                self.fails(1, "on Windows: ", "decompress", self.path("arc"), self.path("out"))
+        self.write("arc", forged(b"NUL", b"z"))
+        self.assertEqual(self.run_cli("inspect", self.path("arc"))[0], 0)
+
+    def test_names_this_disk_cannot_tell_apart(self):
+        self.write("case", b"")
+        both = not os.path.exists(self.path("CASE"))
+        for i, (a, b) in enumerate((("Name", "name"), ("Name", "name/x"), ("Name/x", "name/y"), ("Name/x", "name"))):
+            entries = [F.Entry(a, F.FILE, 0, b"1"), F.Entry(b, F.FILE, 0, b"2")]
+            self.write("arc", F.compress(entries)[0])
+            argv = ("decompress", self.path("arc"), self.path(f"out{i}"))
+            with self.subTest((a, b)):
+                if both:
+                    self.assertEqual(self.run_cli(*argv)[0], 0)
+                else:
+                    self.fails(1, "does not distinguish it", *argv)
+
+    def test_damage_leaves_nothing_behind(self):
+        src = self.make({f"{i:03}": random.Random(i).randbytes(1500) for i in range(60)})
+        self.assertEqual(self.run_cli("compress", src, self.path("a"), "--block-size", "1024")[0], 0)
+        good = self.read("a")
+        for i in (60, len(good) // 2, len(good) - 5):
+            damaged = bytearray(good)
+            damaged[i] ^= 1
+            self.write("a", damaged)
+            self.fails(3, "bad archive", "decompress", self.path("a"), self.path("out"))
+        self.write("a", good[:-1])
+        self.fails(3, "bad archive", "decompress", self.path("a"), self.path("out"))
+
+    def test_unreadable_file_stops(self):
+        src = self.make({"a": b"1", "locked": b"2", "z": b"3"})
+        locked = os.path.join(src, "locked")
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+            kernel = ctypes.WinDLL("kernel32")
+            kernel.CreateFileW.restype = wintypes.HANDLE
+            kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                           ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+            kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+            handle = kernel.CreateFileW(locked, 0x80000000, 0, None, 3, 0, None)  # shared with nobody
+            self.addCleanup(kernel.CloseHandle, handle)
+        elif os.getuid() == 0:
+            self.skipTest("root can read everything")
+        else:
+            os.chmod(locked, 0)
+        code, out, err = self.run_cli("compress", src, self.path("arc"))
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("locked", err)
+        self.assertEqual(os.listdir(self.dir), ["in"])
+
+    @unittest.skipIf(os.name == "nt", "about Linux and macOS")
+    def test_programs_and_special_files(self):
+        src = self.make({"run": b"#!/bin/sh\n", "text": b"x"})
+        os.chmod(os.path.join(src, "run"), 0o755)
+        self.assertEqual(self.run_cli("compress", src, self.path("arc"))[0], 0)
+        self.assertEqual(self.run_cli("decompress", self.path("arc"), self.path("out"))[0], 0)
+        self.assertTrue(os.access(self.path("out/run"), os.X_OK))
+        self.assertFalse(os.stat(self.path("out/text")).st_mode & 0o111)
+        os.mkfifo(os.path.join(src, "pipe"))
+        code, _, err = self.run_cli("compress", src, self.path("new"))
+        self.assertEqual(code, 1)
+        self.assertIn("neither a file nor a folder", err)
+
+    @unittest.skipUnless(sys.platform == "linux", "only Linux allows such names")
+    def test_name_that_is_not_unicode(self):
+        src = self.make({})
+        with open(os.fsencode(src) + b"/\xff", "wb"):
+            pass
+        code, _, err = self.run_cli("compress", src, self.path("arc"))
+        self.assertEqual(code, 1)
+        self.assertIn("not valid Unicode", err)
+
+    @unittest.skipIf(os.name == "nt", "Windows cannot limit how much a program writes")
+    def test_failed_write_partway(self):
+        import resource
+        self.make({"a": b"1", "sub/big": random.Random(8).randbytes(3 << 20), "z": b"2"})
+        self.assertEqual(self.run_cli("compress", self.path("in"), self.path("arc"))[0], 0)
+        program = [PROGRAM] if PROGRAM else [sys.executable, "-m", "bitweave"]
+        for command in (["compress", self.path("in")], ["decompress", self.path("arc")]):
+            r = subprocess.run(
+                [*program, *command, self.path("out")], cwd=ROOT, capture_output=True,
+                encoding="utf-8", timeout=60, restore_signals=False,
+                preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 20, 1 << 20)))
+            self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+            self.assertIn("arge", r.stderr)  # "File too large"
+            self.assertEqual(sorted(os.listdir(self.dir)), ["arc", "in"])
+
+    @unittest.skipUnless(PROGRAM, "the Python version is tested with a simulated Ctrl+C")
+    def test_ctrl_c_leaves_nothing_behind(self):
+        entries = [F.Entry(f"{i % 40:02}/{i:04}", F.FILE, 0, b"%d" % i * 500) for i in range(3000)]
+        entries.append(F.Entry("big", F.FILE, 0, bytes(20 << 20)))
+        self.write("arc", F.compress(entries)[0])
+        windows = os.name == "nt"
+        stopped = 0
+        for attempt in range(10):
+            p = subprocess.Popen([PROGRAM, "decompress", self.path("arc"), self.path("out")],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if windows else 0)
+            while p.poll() is None and len(os.listdir(self.dir)) == 1:
+                pass  # it has not begun to write
+            time.sleep(attempt * 0.02)
+            if p.poll() is None:
+                p.send_signal(signal.CTRL_BREAK_EVENT if windows else signal.SIGINT)
+            err = p.communicate(timeout=60)[1]
+            if p.returncode == 130:
+                stopped += 1
+                self.assertEqual(err.strip(), b"bitweave: stopped")
+                self.assertEqual(os.listdir(self.dir), ["arc"])
+            else:
+                self.assertEqual((p.returncode, err), (0, b""))
+                self.assertEqual(len(tree(self.path("out"))), 3041)
+                os.rename(self.path("out"), self.path("arc") + ".done")
+                shutil.rmtree(self.path("arc.done"))
+        self.assertGreater(stopped, 0)
+
+    @python_only
+    def test_failed_or_interrupted_restore_leaves_nothing_behind(self):
+        arc = self.write("arc", F.compress([F.Entry("a/b", F.FILE, 0, b"x")])[0])
+        argv = ("decompress", arc, self.path("out"))
+        for where in ("cli.os.rename", "files.os.utime"):
+            with mock.patch("bitweave." + where, side_effect=KeyboardInterrupt):
+                self.assertEqual(self.run_cli(*argv), (130, "", "bitweave: stopped\n"))
+            self.assertEqual(os.listdir(self.dir), ["arc"])
+        with mock.patch("bitweave.cli.os.rename", side_effect=PermissionError("in use")), \
+                mock.patch("bitweave.cli.time.sleep") as sleep:
+            self.fails(1, "in use", *argv)
+        self.assertEqual(sleep.call_count, 19 if os.name == "nt" else 0)
+
+    @python_only
+    def test_limit_and_check(self):
+        src = self.make({"a": b"1"})
+        wrong = F.compress([F.Entry("a", F.FILE, 0, b"2")])
+        with mock.patch("bitweave.cli.folder.compress", return_value=wrong):
+            self.fails(5, "internal error", "compress", src, self.path("arc"))
+        with open(os.path.join(src, "big"), "wb") as f:
+            f.truncate(A.MAX_ORIGINAL)
+        code, _, err = self.run_cli("compress", src, self.path("arc"))
+        self.assertEqual((code, os.listdir(self.dir)), (4, ["in"]), err)
 
 
 if __name__ == "__main__":

@@ -44,7 +44,7 @@ fn compress_files(
     }
     let mut archive = Cursor::new(Vec::new());
     let open = |entry: &Entry| io::Result::Ok(contents[&entry.name]);
-    folder::compress_stream(entries, open, &mut archive, block_size, codecs)?;
+    folder::compress_stream(entries, open, &mut archive, block_size, codecs, |_| ())?;
     Ok(archive.into_inner())
 }
 

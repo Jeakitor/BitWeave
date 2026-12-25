@@ -70,7 +70,7 @@ def join_blocks(blocks):
 
 
 def compress(entries, block_size=DEFAULT_BLOCK_SIZE, force=None, all_codecs=False):
-    """Return the archive. The entries may come in any order."""
+    """Return (archive, [BlockInfo]). The entries may come in any order."""
     candidates = check_options(block_size, force, all_codecs)
     entries = sorted(((e.name.encode(), e) for e in entries), key=lambda pair: order(pair[0]))
     if len(entries) > MAX_ENTRIES:
@@ -89,11 +89,12 @@ def compress(entries, block_size=DEFAULT_BLOCK_SIZE, force=None, all_codecs=Fals
     if len(data) > MAX_ORIGINAL:
         raise SizeLimitError(f"the files exceed the {MAX_ORIGINAL}-byte limit in total")
 
-    bodies, records = [], []
+    bodies, records, infos = [], [], []
     for start in range(0, len(data), block_size):
         block = data[start:start + block_size]
         body, info = compress_block(block, candidates)
         bodies.append(body)
+        infos.append(info)
         records.append(struct.pack(BLOCK_FORMAT, info.codec, len(body),
                                    hashlib.sha256(block).digest()))
     listing = struct.pack(COUNTS_FORMAT, len(records), len(entries)) + b"".join(records)
@@ -105,7 +106,7 @@ def compress(entries, block_size=DEFAULT_BLOCK_SIZE, force=None, all_codecs=Fals
     for start in range(0, len(listing), LIST_BLOCK_SIZE):
         body, info = compress_block(listing[start:start + LIST_BLOCK_SIZE], DEFAULT_CODECS)
         stored.append((info.codec, body))
-    return seal(block_size, b"".join(bodies), listing, join_blocks(stored))
+    return seal(block_size, b"".join(bodies), listing, join_blocks(stored)), infos
 
 
 def seal(block_size, bodies, listing, stored_list):

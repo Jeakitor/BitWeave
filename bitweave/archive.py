@@ -162,6 +162,13 @@ def read_archive_file(path):
     return head + rest
 
 
+def archive_version(path):
+    """Return the version byte, or None if this is no BitWeave archive."""
+    with open(path, "rb") as f:
+        head = f.read(5)
+    return head[4] if len(head) == 5 and head[:4] == MAGIC else None
+
+
 def read_input_file(path):
     """Size-checked input read: refuses oversized files before reading them."""
     if os.stat(path).st_size > MAX_ORIGINAL:

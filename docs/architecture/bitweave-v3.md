@@ -1,6 +1,6 @@
 # BitWeave archive format, version 3
 
-Status: **draft**, 2026-12-25. Accepted in D39 and implemented in `bitweave/folder.py` and `rust/src/folder.rs`. No command writes it yet, so it may still change until the first release that does.
+Status: **draft**, 2026-12-25. Accepted in D39 and implemented in `bitweave/folder.py` and `rust/src/folder.rs`. The command writes it, but no release does yet, so it may still change until then.
 
 Version 3 holds folders and several files. Archives of a single file stay [version 2](bitweave-v2.md). The reasons are in the [proposal](format-v3-proposal.md).
 
@@ -56,7 +56,7 @@ The list is stored as block records like those of a version 2 archive (codec, st
 - No entry lies inside a file or an empty folder. Because of the order, comparing each name with the one before it is enough.
 - A folder that is not empty has no entry of its own.
 
-The format allows names that some systems cannot store, such as `NUL` or `a:b` on Windows. **A program that restores files must check them for its own system.** Following the rules above is not enough on Windows, where `C:\x` and `..\x` would leave the folder.
+The format allows names that some systems cannot store, such as `NUL` or `a:b` on Windows. **A program that restores files must check them for its own system.** BitWeave does so in `bitweave/files.py` and `rust/src/files.rs`. Following the rules above is not enough on Windows, where `C:\x` and `..\x` would leave the folder.
 
 ## 3. Limits
 

@@ -17,7 +17,7 @@ The design splits a file into independent blocks, compresses each one with its o
 | Command-line tool | done |
 | Benchmarks | done for v1 and v2 ([results](docs/benchmarks/results-2026-12-23-v2.md)) |
 | Rust version | core and command done, same archives as the Python version ([plan](docs/architecture/rust-core-proposal.md)) |
-| Folders and several files per archive | in development: [format](docs/architecture/bitweave-v3.md) done, command not yet |
+| Folders and several files per archive | works in the source code, not in a release yet ([format](docs/architecture/bitweave-v3.md)) |
 | GUI | not started |
 
 "Done" means implemented with passing tests.
@@ -47,7 +47,8 @@ bitweave/huffman.py  canonical Huffman codec
 bitweave/lzw.py      12-bit LZW codec
 bitweave/lz77.py     LZ77 + Huffman codec
 bitweave/archive.py  binary format, validation, bounded file reading, errors
-bitweave/folder.py   format version 3 for folders (not used by the command yet)
+bitweave/folder.py   format version 3: folders and several files
+bitweave/files.py    reading folders from the disk, restoring them safely
 bitweave/engine.py   block splitting, adaptive codec selection, SHA-256 check
 bitweave/cli.py      command-line tool
 bench/               benchmark dataset and runner
@@ -90,7 +91,8 @@ shasum -a 256 bitweave-0.3.0-macos-arm64.tar.gz        # macOS
 ## Commands
 
 ```
-bitweave compress   INPUT OUTPUT [--block-size BYTES] [--report] [--all-codecs] [--overwrite]
+bitweave compress   INPUT... OUTPUT [--block-size BYTES] [--report] [--all-codecs]
+                    [--skip-links] [--overwrite]
 bitweave decompress ARCHIVE OUTPUT [--overwrite]
 bitweave inspect    ARCHIVE
 bitweave --version
@@ -102,8 +104,25 @@ For the Python version, `py -m bitweave` works everywhere, and in the project fo
 - An existing output file is left alone unless `--overwrite` is given. The input and output can never be the same file.
 - `--report` shows the size each codec reached for each block.
 - `--all-codecs` also tries Huffman and LZW alone. It is slower and rarely smaller, but useful with `--report` to compare them.
-- `inspect` shows the layout only. Use `decompress` to check that an archive is intact.
-- Only file contents are stored: no file name, date or permissions.
+- `inspect` shows the layout, or the list of files, only. Use `decompress` to check that an archive is intact.
+- For a single file, only its contents are stored: no name, date or permissions.
+
+### Folders and several files
+
+From version 0.4.0, which is not released yet. The downloads above cannot do this.
+
+```
+bitweave compress   my-folder backup.bwv
+bitweave compress   my-folder notes.txt backup.bwv     # the last name is always the archive
+bitweave decompress backup.bwv restored                # always creates a new folder
+```
+
+- **Stored:** names, contents, dates of the last change, empty folders, and on Linux and macOS whether a file is a program. **Not stored:** owners, access rights, hidden and read-only marks, dates of folders.
+- A single folder is stored without its own name. Several inputs are stored each under their own name.
+- Nothing is left out silently: a file that cannot be read stops `compress`, and so does a link. `--skip-links` leaves links out and says how many.
+- `decompress` never writes into an existing folder, not even with `--overwrite`. The folder gets its name only when every file is restored and checked.
+- Names that Windows cannot store or treats specially, such as `NUL` or `C:\x`, are refused there before anything is written.
+- With several inputs or a folder, `--overwrite` replaces only a BitWeave archive.
 
 Exit codes: 0 success, 1 file or system error, 2 bad arguments, 3 malformed or damaged archive, 4 size limit exceeded, 5 a new archive failed its check (a bug in BitWeave), 130 stopped with Ctrl+C.
 
@@ -156,7 +175,7 @@ py tests/compare.py target/release/examples/pipe
 
 - **Downloads:** none. Tested on current versions of Windows, Ubuntu Linux and macOS (Apple chip).
 - **Python version:** Python 3.10 or newer, standard library only. Tested on Linux with Python 3.10 to 3.15 and on Windows with 3.15.
-- Maximum supported input: 1 TiB (largest file tested: 4.25 GiB, on Windows). Python version: 64 MiB.
+- Maximum supported input: 1 TiB (largest file tested: 4.25 GiB, on Windows). Python version: 64 MiB. For folders, all files together count, and at most 1,048,576 files.
 
 ## How it was made
 

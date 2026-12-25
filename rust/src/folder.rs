@@ -14,7 +14,7 @@ use crate::archive::{
     self, Codec, Header, MAGIC, MAX_BLOCK_SIZE, MAX_ORIGINAL, MIN_BLOCK_SIZE, Reader, Stored,
     read_exact,
 };
-use crate::engine::{self, Try};
+use crate::engine::{self, BlockInfo, Try};
 use crate::{Error, Result, bad, read_error, write_error};
 
 pub const VERSION: u8 = 3;
@@ -126,13 +126,14 @@ impl<R: Read, F: FnMut(&Entry) -> io::Result<R>> Read for Joined<'_, R, F> {
 
 /// Write an archive with these entries, which may come in any order. `open` gives the content of
 /// a file. The sizes in `entries` are ignored: what counts is what could be read. Returns the
-/// entries as they are in the archive.
+/// entries as they are in the archive. `on_block` is told about every finished block.
 pub fn compress_stream<R: Read>(
     mut entries: Vec<Entry>,
     open: impl FnMut(&Entry) -> io::Result<R>,
     mut output: impl Write + Seek,
     block_size: usize,
     codecs: Try,
+    mut on_block: impl FnMut(BlockInfo),
 ) -> Result<Vec<Entry>> {
     engine::check_block_size(block_size)?;
     if entries.len() > MAX_ENTRIES {
@@ -167,7 +168,7 @@ pub fn compress_stream<R: Read>(
             body_len: body.len() as u32,
             sha256: Sha256::digest(block).into(),
         };
-        (body, block)
+        (body, (block, info))
     };
     engine::compress_rounds(input, block_size, codecs, work, |data, results| {
         total += data.len() as u64;
@@ -179,8 +180,9 @@ pub fn compress_stream<R: Read>(
                 "more than {MAX_BLOCKS} blocks: use a larger block size"
             )));
         }
-        for (body, block) in results {
+        for (body, (block, info)) in results {
             output.write_all(&body).map_err(write_error)?;
+            on_block(info);
             blocks.push(block);
         }
         Ok(())
@@ -260,6 +262,14 @@ pub struct Archive<R> {
 }
 
 impl<R: Read + Seek> Archive<R> {
+    pub fn block_size(&self) -> usize {
+        self.block_size
+    }
+
+    pub fn block_count(&self) -> usize {
+        self.blocks.len()
+    }
+
     /// `size` is the length of the archive, which starts at the beginning of `input`.
     pub fn open(mut input: R, size: u64) -> Result<Self> {
         if size < HEADER_SIZE as u64 {
@@ -521,7 +531,8 @@ mod tests {
         let mut file = Cursor::new(Vec::new());
         let raw = Try::Only(Codec::Raw);
         let open = |e: &Entry| Ok(Slow(content(e)));
-        let written = compress_stream(entries, open, &mut file, MAX_BLOCK_SIZE, raw).unwrap();
+        let written =
+            compress_stream(entries, open, &mut file, MAX_BLOCK_SIZE, raw, |_| ()).unwrap();
 
         let size = file.get_ref().len() as u64;
         let mut archive = Archive::open(file, size).unwrap();
@@ -548,7 +559,7 @@ mod tests {
             _ => Err(io::Error::other("b: no access")),
         };
         let file = Cursor::new(Vec::new());
-        let result = compress_stream(entries, open, file, 1024, Try::Default);
+        let result = compress_stream(entries, open, file, 1024, Try::Default, |_| ());
         assert_eq!(result, Err(Error::Read("b: no access".into())));
     }
 
@@ -559,7 +570,7 @@ mod tests {
             let open = |_: &Entry| Ok(&[5u8; 3000][..]);
             let entries = vec![entry("a", Kind::File)];
             let raw = Try::Only(Codec::Raw);
-            compress_stream(entries, open, Cursor::new(&mut disk[..]), 1024, raw)
+            compress_stream(entries, open, Cursor::new(&mut disk[..]), 1024, raw, |_| ())
         };
         let enough = (0..).find(|room| write(*room).is_ok()).unwrap();
         assert!(enough > HEADER_SIZE + 3000);

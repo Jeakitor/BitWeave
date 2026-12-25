@@ -59,7 +59,7 @@ def python(operation, data, block_size=0):
         if operation >= FILES:
             operation -= FILES
             force = operation if operation < DEFAULT else None
-            return b"=", folder.compress(data, block_size, force, operation == ALL)
+            return b"=", folder.compress(data, block_size, force, operation == ALL)[0]
         if operation == DECOMPRESS:
             return b"=", engine.decompress(data)
         force = operation if operation < DEFAULT else None
