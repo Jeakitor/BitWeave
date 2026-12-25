@@ -309,11 +309,13 @@ class TestFailures(CliCase):
             if attempt % 3:  # mostly stop it while it writes the output
                 while p.poll() is None and len(os.listdir(self.dir)) == 2:
                     pass
+            writing = len(os.listdir(self.dir)) > 2
             if p.poll() is None:
                 # Windows can send only Ctrl+Break to one program; both are handled the same way
                 p.send_signal(signal.CTRL_BREAK_EVENT if windows else signal.SIGINT)
             err = p.communicate(timeout=60)[1]
-            self.assertIn(p.returncode, (0, 130))
+            if writing:  # before that, the system itself may end it, with another exit code
+                self.assertIn(p.returncode, (0, 130))
             self.assertEqual(sorted(os.listdir(self.dir)), ["in", "out"])
             if p.returncode == 130:
                 stopped += 1

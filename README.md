@@ -1,10 +1,10 @@
 # BitWeave
 
-A lossless file compressor built from scratch, with its own algorithms and archive format (`.bwv`).
+A lossless compressor for files and folders, built from scratch, with its own algorithms and archive format (`.bwv`).
 
 The design splits a file into independent blocks, compresses each one with its own LZ77 + Huffman coder, and stores a block as is when that would be smaller. Two simpler codecs, Huffman and LZW, can be tried as well. Per-block choices and costs are reported, so you can see why each codec was picked.
 
-**Early version (0.3.0).** Keep your original files. The command is one small program for Windows, Linux and macOS that uses all processor cores. Its archives are about as small as gzip's in our tests ([comparison](docs/benchmarks/comparison-2026-12-24.md)). A slower Python version with the same results serves as the readable reference.
+**Early version (0.4.0).** Keep your original files. The command is one small program for Windows, Linux and macOS that uses all processor cores. Its archives are about as small as gzip's in our tests ([comparison](docs/benchmarks/comparison-2026-12-24.md)). A slower Python version with the same results serves as the readable reference.
 
 ## Status
 
@@ -17,7 +17,7 @@ The design splits a file into independent blocks, compresses each one with its o
 | Command-line tool | done |
 | Benchmarks | done for v1 and v2 ([results](docs/benchmarks/results-2026-12-23-v2.md)) |
 | Rust version | core and command done, same archives as the Python version ([plan](docs/architecture/rust-core-proposal.md)) |
-| Folders and several files per archive | works in the source code, not in a release yet ([format](docs/architecture/bitweave-v3.md)) |
+| Folders and several files per archive | done, from version 0.4.0 on ([format](docs/architecture/bitweave-v3.md)) |
 | GUI | not started |
 
 "Done" means implemented with passing tests.
@@ -64,9 +64,9 @@ Download the file for your system from the [releases page](https://github.com/Je
 
 | System | File |
 |---|---|
-| Windows (x64) | `bitweave-0.3.0-windows-x64.zip` |
-| Linux (x64) | `bitweave-0.3.0-linux-x64.tar.gz` |
-| macOS (Apple chip) | `bitweave-0.3.0-macos-arm64.tar.gz` |
+| Windows (x64) | `bitweave-0.4.0-windows-x64.zip` |
+| Linux (x64) | `bitweave-0.4.0-linux-x64.tar.gz` |
+| macOS (Apple chip) | `bitweave-0.4.0-macos-arm64.tar.gz` |
 
 ```
 .\bitweave.exe --version     # Windows
@@ -76,9 +76,9 @@ Download the file for your system from the [releases page](https://github.com/Je
 **Check the download.** The release has a file `SHA256SUMS`. This must print the same value as the line for your file (capital or small letters do not matter):
 
 ```
-Get-FileHash bitweave-0.3.0-windows-x64.zip            # Windows PowerShell
-sha256sum bitweave-0.3.0-linux-x64.tar.gz              # Linux
-shasum -a 256 bitweave-0.3.0-macos-arm64.tar.gz        # macOS
+Get-FileHash bitweave-0.4.0-windows-x64.zip            # Windows PowerShell
+sha256sum bitweave-0.4.0-linux-x64.tar.gz              # Linux
+shasum -a 256 bitweave-0.4.0-macos-arm64.tar.gz        # macOS
 ```
 
 **Warning about an unknown developer.** The programs are not signed, so Windows or macOS may stop them at first. If the value above matches, you can allow the program: on Windows with *More info → Run anyway*, on macOS under *System Settings → Privacy & Security*. You can also build it yourself, see below.
@@ -101,7 +101,7 @@ bitweave --version
 For the Python version, `py -m bitweave` works everywhere, and in the project folder also without installing.
 
 - `compress` restores the new archive and compares checksums before the file gets its name.
-- An existing output file is left alone unless `--overwrite` is given. The input and output can never be the same file.
+- An existing output file is left alone unless `--overwrite` is given. The last name is always the output: `compress a.txt b.txt --overwrite` replaces `b.txt` with an archive. The input and output can never be the same file.
 - `--report` shows the size each codec reached for each block.
 - `--all-codecs` also tries Huffman and LZW alone. It is slower and rarely smaller, but useful with `--report` to compare them.
 - `inspect` shows the layout, or the list of files, only. Use `decompress` to check that an archive is intact.
@@ -109,7 +109,7 @@ For the Python version, `py -m bitweave` works everywhere, and in the project fo
 
 ### Folders and several files
 
-From version 0.4.0, which is not released yet. The downloads above cannot do this.
+From version 0.4.0 on. Older versions refuse these archives.
 
 ```
 bitweave compress   my-folder backup.bwv
@@ -190,7 +190,8 @@ Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 ## Documentation
 
 - [Changelog](CHANGELOG.md)
-- [Format v2](docs/architecture/bitweave-v2.md)
+- [Format v3, for folders](docs/architecture/bitweave-v3.md)
+- [Format v2, for single files](docs/architecture/bitweave-v2.md)
 - [Architecture v1](docs/architecture/bitweave-v1.md)
 - [Decision log](docs/decisions/decision-log.md)
 - [Making a release](docs/development/releasing.md)

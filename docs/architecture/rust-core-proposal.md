@@ -1,6 +1,6 @@
 # Plan: a Rust version of BitWeave
 
-Status: accepted by the owner, 2026-12-24 (D36). Steps 1 and 2 are done. Step 3: GitHub builds the downloads from version 0.2.0 on ([how](../development/releasing.md)); winget and `pip` are left for later. Step 4 is part of 0.3.0. Step 5 is not started.
+Status: accepted by the owner, 2026-12-24 (D36). Steps 1 and 2 are done. Step 3: GitHub builds the downloads from version 0.2.0 on ([how](../development/releasing.md)); winget and `pip` are left for later. Step 4 is part of 0.3.0. Of step 5, folders are part of 0.4.0; encryption is not started.
 
 ## Result of step 1
 
