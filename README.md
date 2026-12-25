@@ -93,7 +93,7 @@ shasum -a 256 bitweave-0.3.0-macos-arm64.tar.gz        # macOS
 ```
 bitweave compress   INPUT... OUTPUT [--block-size BYTES] [--report] [--all-codecs]
                     [--skip-links] [--overwrite]
-bitweave decompress ARCHIVE OUTPUT [--overwrite]
+bitweave decompress ARCHIVE OUTPUT [--only NAME] [--overwrite]
 bitweave inspect    ARCHIVE
 bitweave --version
 ```
@@ -115,6 +115,7 @@ From version 0.4.0, which is not released yet. The downloads above cannot do thi
 bitweave compress   my-folder backup.bwv
 bitweave compress   my-folder notes.txt backup.bwv     # the last name is always the archive
 bitweave decompress backup.bwv restored                # always creates a new folder
+bitweave decompress backup.bwv photo.jpg --only pictures/photo.jpg
 ```
 
 - **Stored:** names, contents, dates of the last change, empty folders, and on Linux and macOS whether a file is a program. **Not stored:** owners, access rights, hidden and read-only marks, dates of folders.
@@ -122,6 +123,7 @@ bitweave decompress backup.bwv restored                # always creates a new fo
 - Nothing is left out silently: a file that cannot be read stops `compress`, and so does a link. `--skip-links` leaves links out and says how many.
 - `decompress` never writes into an existing folder, not even with `--overwrite`. The folder gets its name only when every file is restored and checked.
 - Names that Windows cannot store or treats specially, such as `NUL` or `C:\x`, are refused there before anything is written.
+- `--only` takes out one file, named as `inspect` shows it, without restoring the rest. It checks only the parts that hold this file.
 - With several inputs or a folder, `--overwrite` replaces only a BitWeave archive.
 
 Exit codes: 0 success, 1 file or system error, 2 bad arguments, 3 malformed or damaged archive, 4 size limit exceeded, 5 a new archive failed its check (a bug in BitWeave), 130 stopped with Ctrl+C.

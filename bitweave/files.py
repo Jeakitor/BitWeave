@@ -143,7 +143,18 @@ def restore(entries, target):
             # denied" where a folder has the name of the new file
             raise OSError(f"cannot restore {printable(entry.name)}: this system does not "
                           "distinguish it from another name in the archive") from None
-        try:
-            os.utime(path, ns=(entry.modified, entry.modified))
-        except OSError:
-            pass  # not every disk can store every date, and the content matters more
+        set_date(path, entry)
+
+
+def set_date(path, entry):
+    try:
+        os.utime(path, ns=(entry.modified, entry.modified))
+    except OSError:
+        pass  # not every disk can store every date, and the content matters more
+
+
+def make_executable(path):
+    """For everyone who may read the file."""
+    if os.name != "nt":
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+        os.chmod(path, mode | (mode & 0o444) >> 2)

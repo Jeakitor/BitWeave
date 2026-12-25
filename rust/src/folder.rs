@@ -324,30 +324,12 @@ impl<R: Read + Seek> Archive<R> {
     /// and some of its bytes. It is not called for an empty file. What it got is only right if
     /// this returns Ok.
     pub fn restore(&mut self, mut write: impl FnMut(usize, &[u8]) -> Result<()>) -> Result<()> {
-        let start = SeekFrom::Start(HEADER_SIZE as u64);
-        self.input.seek(start).map_err(read_error)?;
-        let mut blocks = self.blocks.iter();
-        let mut left = self.total;
-        let next = || {
-            let Some(block) = blocks.next() else {
-                return Ok(None);
-            };
-            let mut body = vec![0; block.body_len as usize];
-            read_exact(&mut self.input, &mut body)?;
-            let original_len = left.min(self.block_size as u64);
-            left -= original_len;
-            Ok(Some(Stored {
-                codec: block.codec,
-                body,
-                original_len: original_len as usize,
-                sha256: Some(block.sha256),
-            }))
-        };
+        let sizes: Vec<u64> = self.entries.iter().map(|e| e.size).collect();
         let mut entry = 0;
         let mut written = 0; // of this entry
-        engine::restore_rounds(self.block_size, next, |mut data| {
+        self.restore_range(0, self.total, |mut data| {
             while !data.is_empty() {
-                let missing = self.entries[entry].size - written;
+                let missing = sizes[entry] - written;
                 if missing == 0 {
                     entry += 1;
                     written = 0;
@@ -359,6 +341,62 @@ impl<R: Read + Seek> Archive<R> {
                 data = rest;
             }
             Ok(())
+        })
+    }
+
+    /// Restore the file `entries[entry]`. Only the blocks that hold it are read and checked.
+    pub fn restore_one(
+        &mut self,
+        entry: usize,
+        write: impl FnMut(&[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let start = self.entries[..entry].iter().map(|e| e.size).sum();
+        self.restore_range(start, start + self.entries[entry].size, write)
+    }
+
+    /// Restore the bytes from `start` to `end` of the joined files.
+    fn restore_range(
+        &mut self,
+        start: u64,
+        end: u64,
+        mut write: impl FnMut(&[u8]) -> Result<()>,
+    ) -> Result<()> {
+        if start == end {
+            return Ok(());
+        }
+        let block_size = self.block_size as u64;
+        let first = (start / block_size) as usize;
+        let last = ((end - 1) / block_size) as usize;
+        let before: u64 = self.blocks[..first]
+            .iter()
+            .map(|b| u64::from(b.body_len))
+            .sum();
+        let body = SeekFrom::Start(HEADER_SIZE as u64 + before);
+        self.input.seek(body).map_err(read_error)?;
+        let mut blocks = self.blocks[first..=last].iter();
+        let mut position = first as u64 * block_size;
+        let mut left = self.total - position;
+        let next = || {
+            let Some(block) = blocks.next() else {
+                return Ok(None);
+            };
+            let mut body = vec![0; block.body_len as usize];
+            read_exact(&mut self.input, &mut body)?;
+            let original_len = left.min(block_size);
+            left -= original_len;
+            Ok(Some(Stored {
+                codec: block.codec,
+                body,
+                original_len: original_len as usize,
+                sha256: Some(block.sha256),
+            }))
+        };
+        engine::restore_rounds(self.block_size, first, next, |data| {
+            let length = data.len() as u64;
+            let from = start.saturating_sub(position); // more than 0 only in the first block
+            let to = length.min(end - position); // less than all only in the last block
+            position += length;
+            write(&data[from as usize..to as usize])
         })
     }
 }
@@ -376,6 +414,7 @@ fn read_list(input: &mut (impl Read + Seek), stored: u64, original: usize) -> Re
     let mut list = Vec::new();
     engine::restore_rounds(
         LIST_BLOCK_SIZE,
+        0,
         || reader.read_block(),
         |block| {
             list.extend(block);
@@ -548,6 +587,42 @@ mod tests {
             if e.kind == Kind::File {
                 assert!(data == content(e));
             }
+        }
+    }
+
+    #[test]
+    fn one_file_at_a_time() {
+        // sizes at and around the edges of blocks of 1024 bytes
+        let sizes = [0, 1, 1023, 1024, 1024, 0, 500, 3000, 548, 1, 2047, 0, 5, 0];
+        let data: Vec<u8> = (0..5000u32).map(|i| (i * i / 7) as u8).collect();
+        let name = |i: usize| format!("{i:02}");
+        let entries = (0..sizes.len())
+            .map(|i| entry(&name(i), Kind::File))
+            .collect();
+        let content = |i: usize| &data[i..i + sizes[i]];
+        let open = |e: &Entry| Ok(content(e.name.parse().unwrap()));
+        let mut file = Cursor::new(Vec::new());
+        compress_stream(entries, open, &mut file, 1024, Try::Default, |_| ()).unwrap();
+        let size = file.get_ref().len() as u64;
+        let mut archive = Archive::open(&mut file, size).unwrap();
+        let mut one = |i: usize| {
+            let mut restored: Vec<u8> = Vec::new();
+            let result = archive.restore_one(i, |piece| {
+                restored.extend(piece);
+                Ok(())
+            });
+            result.map(|()| restored)
+        };
+        for i in (0..sizes.len()).rev() {
+            assert_eq!(one(i).unwrap(), content(i), "{i}");
+        }
+
+        // damage in the first block matters only for the files in it
+        file.get_mut()[HEADER_SIZE + 3] ^= 1;
+        let mut archive = Archive::open(&mut file, size).unwrap();
+        for i in 0..sizes.len() {
+            let result = archive.restore_one(i, |_| Ok(()));
+            assert_eq!(result.is_err(), (1..=2).contains(&i), "{i}");
         }
     }
 

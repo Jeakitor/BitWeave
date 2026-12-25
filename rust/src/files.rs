@@ -382,14 +382,31 @@ impl<'a, F: Fn() -> bool> Writer<'a, F> {
         Ok(())
     }
 
-    /// Sets the date. Not every disk can store every date, and the content matters more.
     fn finish_file(&mut self) {
-        if let Some((file, _)) = self.current.take()
-            && let Some(date) = system_time(self.entries[self.started - 1].modified)
-        {
-            let _ = file.set_modified(date);
+        if let Some((file, _)) = self.current.take() {
+            set_date(&file, &self.entries[self.started - 1]);
         }
     }
+}
+
+/// Not every disk can store every date, and the content matters more, so errors are ignored.
+pub fn set_date(file: &File, entry: &Entry) {
+    if let Some(date) = system_time(entry.modified) {
+        let _ = file.set_modified(date);
+    }
+}
+
+/// For everyone who may read the file.
+#[cfg(unix)]
+pub fn make_executable(file: &File) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = file.metadata()?.permissions().mode() & 0o7777;
+    file.set_permissions(fs::Permissions::from_mode(mode | (mode & 0o444) >> 2))
+}
+
+#[cfg(not(unix))]
+pub fn make_executable(_: &File) -> io::Result<()> {
+    Ok(())
 }
 
 fn system_time(nanoseconds: i64) -> Option<SystemTime> {

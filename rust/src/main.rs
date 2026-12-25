@@ -26,7 +26,7 @@ Lossless block compressor.
 usage:
   bitweave compress INPUT... OUTPUT [--block-size BYTES] [--report] [--all-codecs]
                     [--skip-links] [--overwrite]
-  bitweave decompress ARCHIVE OUTPUT [--overwrite]
+  bitweave decompress ARCHIVE OUTPUT [--only NAME] [--overwrite]
   bitweave inspect ARCHIVE
   bitweave --version
 
@@ -38,6 +38,7 @@ inspect       show an archive's header and its blocks or files
 --report      show the size of each codec tried, per block
 --all-codecs  also try Huffman and LZW alone: slower, rarely smaller
 --skip-links  leave out links inside folders instead of stopping
+--only        take out one file of a folder, named as inspect shows it
 --overwrite   replace an existing output file
 ";
 
@@ -70,6 +71,7 @@ struct Options {
     report: bool,
     all_codecs: bool,
     skip_links: bool,
+    only: Option<String>,
     overwrite: bool,
 }
 
@@ -95,7 +97,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
             "--skip-links",
             "--overwrite",
         ],
-        Some("decompress") => &["--overwrite"],
+        Some("decompress") => &["--only", "--overwrite"],
         Some("inspect") => &[],
         _ => return Err(format!("unknown command: {}", command.display())),
     };
@@ -104,6 +106,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
         report: false,
         all_codecs: false,
         skip_links: false,
+        only: None,
         overwrite: false,
     };
     let mut paths = Vec::new();
@@ -133,6 +136,12 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
                     .ok_or(format!(
                         "--block-size must be {MIN_BLOCK_SIZE}..{MAX_BLOCK_SIZE} bytes, not {value}"
                     ))?;
+            }
+            "--only" => {
+                let value = value
+                    .or_else(|| args.next().map(|v| v.to_string_lossy().into_owned()))
+                    .ok_or("--only needs a name")?;
+                options.only = Some(value);
             }
             _ if value.is_some() => return Err(format!("{name} takes no value")),
             "--report" => options.report = true,
@@ -498,7 +507,19 @@ fn decompress(
     out: &mut impl Write,
 ) -> Result<(), Failure> {
     let (mut archive, size) = open(input)?;
-    if holds_folder(&mut archive).map_err(at(input))? == Some(true) {
+    let is_folder = holds_folder(&mut archive).map_err(at(input))?;
+    if let Some(name) = &options.only {
+        if is_folder == Some(false) {
+            return Err(Failure::File(
+                "--only needs an archive of a folder or several files; this one holds a single \
+                 file, without a name"
+                    .into(),
+            ));
+        }
+        check_output(output, options.overwrite, &[input.to_owned()])?;
+        return decompress_one(archive, size, input, output, name, out);
+    }
+    if is_folder == Some(true) {
         return decompress_folder(archive, size, input, output, out);
     }
     check_output(output, options.overwrite, &[input.to_owned()])?;
@@ -508,6 +529,46 @@ fn decompress(
     })?;
     let restored = header.original_size;
     writeln!(out, "{restored} bytes restored, SHA-256 matches").map_err(at_stdout)
+}
+
+fn decompress_one(
+    archive: File,
+    size: u64,
+    input: &Path,
+    output: &Path,
+    name: &str,
+    out: &mut impl Write,
+) -> Result<(), Failure> {
+    let failed = name_files(input, output);
+    let mut archive = Archive::open(BufReader::new(archive), size).map_err(&failed)?;
+    let entries = &archive.entries;
+    let found = |e: &Entry| e.name == name && e.kind != Kind::EmptyFolder;
+    let Some(i) = entries.iter().position(found) else {
+        let folder = format!("{name}/");
+        let is_folder = |e: &Entry| e.name == name || e.name.starts_with(&folder);
+        return Err(Failure::File(if entries.iter().any(is_folder) {
+            format!("--only takes out one file, but this is a folder: {name}")
+        } else {
+            format!("not in the archive (inspect shows the names): {name}")
+        }));
+    };
+    let entry = entries[i].clone();
+    write_output(output, |file| {
+        let mut writer = BufWriter::new(&mut *file);
+        let write = |piece: &[u8]| {
+            let result = writer.write_all(piece);
+            result.map_err(|e| bitweave::Error::Write(e.to_string()))
+        };
+        archive.restore_one(i, write).map_err(&failed)?;
+        writer.flush().map_err(at(output))?;
+        drop(writer);
+        files::set_date(file, &entry);
+        if entry.kind == Kind::Executable {
+            files::make_executable(file).map_err(at(output))?;
+        }
+        Ok(())
+    })?;
+    writeln!(out, "{} bytes restored, checksums match", entry.size).map_err(at_stdout)
 }
 
 fn decompress_folder(
@@ -665,6 +726,7 @@ mod tests {
             report,
             all_codecs: false,
             skip_links: false,
+            only: None,
             overwrite: false,
         };
         let compress = |o| Ok(Command::Compress(vec!["a".into()], "b".into(), o));
@@ -693,6 +755,8 @@ mod tests {
             "inspect a --report",
             "compress a b --report=1",
             "compress a b --block-size",
+            "compress a b --only x",
+            "decompress a b --only",
             "compress a b --block-size 1023",
         ] {
             assert!(parsed(wrong).is_err(), "{wrong}");

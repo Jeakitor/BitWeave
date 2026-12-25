@@ -93,13 +93,17 @@ def rename_folder(tmp, path):
             time.sleep(0.1)
 
 
-def write_output(path, data):
+def write_output(path, data, entry=None):
     """Write beside the target, then rename, so a failure never leaves a partial output (D17)."""
     tmp = f"{path}.{os.getpid()}.tmp"
     f = open(tmp, "xb")
     try:
         with f:
             f.write(data)
+        if entry:
+            files.set_date(tmp, entry)
+            if entry.kind == folder.EXECUTABLE:
+                files.make_executable(tmp)
         os.replace(tmp, path)
     except BaseException:  # includes Ctrl+C
         os.remove(tmp)
@@ -179,6 +183,8 @@ def read_folder_archive(path):
 
 
 def cmd_decompress(args):
+    if args.only is not None:
+        return decompress_one(args)
     if archive_version(args.archive) == folder.VERSION:
         output = str(Path(args.output))  # without a "/" at the end
         check_output_folder(output)
@@ -195,6 +201,19 @@ def cmd_decompress(args):
     data = engine.decompress(read_archive_file(args.archive))
     write_output(args.output, data)
     print(f"{len(data)} bytes restored, SHA-256 matches")
+
+
+def decompress_one(args):
+    if archive_version(args.archive) not in (None, folder.VERSION):
+        raise OSError("--only needs an archive of a folder or several files; this one holds a "
+                      "single file, without a name")
+    check_output(args.output, args.overwrite, [args.archive])
+    try:
+        entry = folder.decompress_one(read_folder_archive(args.archive), args.only)
+    except KeyError as e:
+        raise OSError(e.args[0]) from None
+    write_output(args.output, entry.data, entry)
+    print(f"{len(entry.data)} bytes restored, checksums match")
 
 
 def inspect_folder(archive):
@@ -251,6 +270,8 @@ def build_parser():
     p = sub.add_parser("decompress", help="restore the original file or folder from an archive")
     p.add_argument("archive")
     p.add_argument("output")
+    p.add_argument("--only", metavar="NAME",
+                   help="take out one file of a folder, named as inspect shows it")
     p.add_argument("--overwrite", action="store_true", help="replace an existing output file")
     p.set_defaults(run=cmd_decompress)
 

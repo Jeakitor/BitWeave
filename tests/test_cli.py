@@ -570,6 +570,60 @@ class TestFolders(CliCase):
         self.assertIn("locked", err)
         self.assertEqual(os.listdir(self.dir), ["in"])
 
+    def test_only_one_file(self):
+        rng = random.Random(10)
+        sizes = [0, 1, 1023, 1024, 1024, 0, 500, 3000, 548, 1, 2047, 0, 5]
+        contents = {f"{i % 3}/{i} \u00fc.bin": rng.randbytes(n // 2) + bytes(n - n // 2)
+                    for i, n in enumerate(sizes)}
+        contents["x"] = TEXT
+        entries = [F.Entry(name, F.FILE, 10**18, data) for name, data in contents.items()]
+        self.write("arc", F.compress(entries, 1024)[0])
+        for name, data in contents.items():
+            code, out, err = self.run_cli("decompress", self.path("arc"), self.path("out"),
+                                          "--only", name, "--overwrite")
+            self.assertEqual((code, out, err), (0, f"{len(data)} bytes restored, checksums match\n", ""))
+            self.assertEqual(self.read("out"), data)
+            self.assertEqual(os.stat(self.path("out")).st_mtime_ns, 10**18)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["arc", "out"])
+
+    def test_only_with_damage(self):
+        entries = [F.Entry(name, F.FILE, 0, name.encode() * 1024) for name in "abc"]
+        archive = bytearray(F.compress(entries, 1024, force=A.CODEC_RAW)[0])
+        archive[F.HEADER_SIZE + 1024 + 5] ^= 1  # inside b
+        self.write("arc", archive)
+        self.write("b", b"keep me")
+        self.fails(3, "block 1: checksum does not match", "decompress", self.path("arc"),
+                   self.path("b"), "--only", "b", "--overwrite")
+        for name in "ac":
+            argv = ("decompress", self.path("arc"), self.path(name), "--only", name)
+            self.assertEqual(self.run_cli(*argv)[0], 0)
+            self.assertEqual(self.read(name), name.encode() * 1024)
+
+    def test_only_refuses(self):
+        entries = [F.Entry("a/b", F.FILE, 0, b"x"), F.Entry("empty", F.EMPTY_FOLDER, 0)]
+        arc = self.write("arc", F.compress(entries)[0])
+        old = self.write("old", b"keep me")
+        new = self.path("new")
+        for name in ("b", "A/B", "a/b/", "/a/b", "a/", "", "a\\b", "../a/b"):
+            self.fails(1, "not in the archive", "decompress", arc, new, "--only", name)
+        for name in ("a", "empty"):
+            self.fails(1, "this is a folder", "decompress", arc, new, "--only", name)
+        self.fails(1, "already exists", "decompress", arc, old, "--only", "a/b")
+        self.fails(1, "same file", "decompress", arc, arc, "--only", "a/b", "--overwrite")
+        self.fails(1, "folder does not exist", "decompress", arc, self.path("no/x"), "--only", "a/b")
+        single = self.write("single", engine.compress(TEXT)[0])
+        self.fails(1, "holds a single file", "decompress", single, new, "--only", "a/b")
+        self.fails(3, "bad archive", "decompress", old, new, "--only", "a/b")
+
+    def test_only_uses_the_output_name(self):
+        """So a name that is dangerous or impossible here does no harm."""
+        for name in ("..\\evil", "NUL", "C:\\evil", "a:b"):
+            self.write("arc", F.compress([F.Entry(name, F.FILE, 0, b"x")])[0])
+            code, _, err = self.run_cli("decompress", self.path("arc"), self.path("out"),
+                                        "--overwrite", "--only=" + name)
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(tree(self.dir), {"arc": self.read("arc"), "out": b"x"})
+
     @unittest.skipIf(os.name == "nt", "about Linux and macOS")
     def test_programs_and_special_files(self):
         src = self.make({"run": b"#!/bin/sh\n", "text": b"x"})
@@ -578,6 +632,10 @@ class TestFolders(CliCase):
         self.assertEqual(self.run_cli("decompress", self.path("arc"), self.path("out"))[0], 0)
         self.assertTrue(os.access(self.path("out/run"), os.X_OK))
         self.assertFalse(os.stat(self.path("out/text")).st_mode & 0o111)
+        for name in ("run", "text"):  # the same rights as when restoring everything
+            argv = ("decompress", self.path("arc"), self.path(name), "--only", name)
+            self.assertEqual(self.run_cli(*argv)[0], 0)
+            self.assertEqual(os.stat(self.path(name)).st_mode, os.stat(self.path("out/" + name)).st_mode)
         os.mkfifo(os.path.join(src, "pipe"))
         code, _, err = self.run_cli("compress", src, self.path("new"))
         self.assertEqual(code, 1)

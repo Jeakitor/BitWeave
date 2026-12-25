@@ -1,6 +1,6 @@
 # Proposal: archive format v3 for folders and several files
 
-Status: **accepted**, 2026-12-25, with all six recommendations under [Decisions](#decisions) (D39). Steps 1 and 2 are built: the format, specified in [bitweave-v3.md](bitweave-v3.md), and the commands for whole archives. `--only` is not.
+Status: **accepted**, 2026-12-25, with all six recommendations under [Decisions](#decisions) (D39). All steps are built. The format is specified in [bitweave-v3.md](bitweave-v3.md).
 
 ## Summary
 

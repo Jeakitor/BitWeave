@@ -176,6 +176,7 @@ pub fn decompress_stream(
     let block_size = reader.header.block_size;
     restore_rounds(
         block_size,
+        0,
         || reader.read_block(),
         |block| {
             hash.update(block);
@@ -189,15 +190,17 @@ pub fn decompress_stream(
     Ok(reader.header)
 }
 
-/// Restore the blocks that `next` gives, on all cores, and pass them to `write` in order.
+/// Restore the blocks that `next` gives, on all cores, and pass them to `write` in order. `first` is
+/// the number of the first one, for error messages.
 pub(crate) fn restore_rounds(
     block_size: usize,
+    first: usize,
     mut next: impl FnMut() -> Result<Option<Stored>>,
     mut write: impl FnMut(&[u8]) -> Result<()>,
 ) -> Result<()> {
     let threads = threads();
     let per_round = blocks_per_round(threads, block_size);
-    let mut done = 0; // blocks
+    let mut done = first; // blocks
     loop {
         let mut round = Vec::new();
         while round.len() < per_round

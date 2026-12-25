@@ -254,9 +254,10 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Known limit:** a small archive can restore to a very large file, as with ZIP. `inspect` shows the size beforehand.
 
 ### D39 — Folders and several files (format v3)
-- **Date:** 2026-12-25 · **Status:** accepted (owner, 2026-12-25); steps 1 (the format) and 2 (the commands) built 2026-12-25, see [bitweave-v3.md](../architecture/bitweave-v3.md)
+- **Date:** 2026-12-25 · **Status:** accepted (owner, 2026-12-25); built 2026-12-25, see [bitweave-v3.md](../architecture/bitweave-v3.md)
 - **Proposal:** [format-v3-proposal.md](../architecture/format-v3-proposal.md), with measurements.
 - **Decided:** files are joined, ordered by path; single files stay version 2; restoring always makes a new folder; links stop `compress` unless `--skip-links` is given; names that Windows cannot store are refused only when restoring there; the Python version gets it too, up to 64 MiB.
 - **Order:** after the release of 0.3.0.
 - **Changed while building:** in the sort order, `/` comes before every other character. Checking that no file is also used as a folder then needs only the neighbouring name.
 - **Added in step 2:** (a) `compress` on Windows also stops at names Windows cannot store, so an archive made there can be restored there. (b) With a folder or several inputs, `--overwrite` replaces only BitWeave archives: a forgotten archive name in `compress *.txt --overwrite` would otherwise destroy the last text file. (c) A folder is restored under a temporary name beside its target, like a file (D17).
+- **Added in step 3:** `--only` takes out one file, not a folder. `--overwrite` works with it, since the output is a file.

@@ -3,6 +3,7 @@
 ## 0.4.0 (in development)
 
 - **Folders and several files in one archive.** `compress` takes folders or several inputs, and `decompress` restores them into a new folder. Names, dates and empty folders are kept, and on Linux and macOS whether a file is a program.
+- `decompress --only NAME` takes one file out of such an archive without restoring the rest.
 - `inspect` lists the files in such an archive.
 - Links stop `compress`, unless `--skip-links` leaves them out.
 - These archives use the new [format version 3](docs/architecture/bitweave-v3.md), which older versions refuse. An archive of a single file is the same as before.

@@ -201,20 +201,48 @@ def parse_list(listing, block_size, bodies_size):
 
 def decompress(archive):
     """Return the entries, in the order of the archive."""
+    result = []
+    pos = 0
+    h, blocks, entries = read_layout(archive)
+    data = restore_range(archive, h, blocks, 0, h.original_size)
+    for entry, size in entries:
+        result.append(entry._replace(data=data[pos:pos + size]))
+        pos += size
+    return result
+
+
+def decompress_one(archive, name):
+    """Return one file. Only the blocks that hold it are decoded and checked."""
+    h, blocks, entries = read_layout(archive)
+    pos = 0
+    for entry, size in entries:
+        if entry.name == name and entry.kind != EMPTY_FOLDER:
+            return entry._replace(data=restore_range(archive, h, blocks, pos, pos + size))
+        pos += size
+    if any(entry.name == name or entry.name.startswith(name + "/") for entry, _ in entries):
+        raise KeyError(f"--only takes out one file, but this is a folder: {name}")
+    raise KeyError(f"not in the archive (inspect shows the names): {name}")
+
+
+def read_layout(archive):
+    """Return (header, blocks, entries) after all checks that need no decoding."""
     block_size, listing, end = read_list(archive)
     blocks, entries = parse_list(listing, block_size, end - HEADER_SIZE)
-    h = Header(block_size, sum(size for _, size in entries), len(blocks), b"")
+    return Header(block_size, sum(size for _, size in entries), len(blocks), b""), blocks, entries
+
+
+def restore_range(archive, h, blocks, start, end):
+    """Return the bytes from start to end of the joined files."""
+    if start == end:
+        return b""
+    first, last = start // h.block_size, (end - 1) // h.block_size
     data = bytearray()
-    pos = HEADER_SIZE
-    for i, (codec, body_len, digest) in enumerate(blocks):
+    pos = HEADER_SIZE + sum(body_len for _, body_len, _ in blocks[:first])
+    for i in range(first, last + 1):
+        codec, body_len, digest = blocks[i]
         block = DECODERS[codec](archive[pos:pos + body_len], block_length(h, i))
         if hashlib.sha256(block).digest() != digest:
             raise ArchiveError(f"block {i}: checksum does not match")
         data += block
         pos += body_len
-    result = []
-    pos = 0
-    for entry, size in entries:
-        result.append(entry._replace(data=bytes(data[pos:pos + size])))
-        pos += size
-    return result
+    return bytes(data[start - first * h.block_size:end - first * h.block_size])
