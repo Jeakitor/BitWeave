@@ -1,10 +1,16 @@
 # Changelog
 
-## 0.3.0 (in development)
+## 0.3.0 (2026-12-25)
 
-- The Rust version handles files up to 1 TiB (before: 64 MiB). It works in pieces, so the memory it needs no longer grows with the file: 100 to 150 MiB for files from 63 MiB to 4.25 GiB on one laptop with 12 threads. The archive format is the same, but version 0.2.0 and older refuse archives of files over 64 MiB.
+- **Large files:** the program handles files up to 1 TiB (before: 64 MiB). The largest file tested is 4.25 GiB.
+- It works in pieces, so memory use hardly grows with the file: 100 to 150 MiB for files from 63 MiB to 4.25 GiB, on one laptop with 12 threads.
+- Somewhat faster: a 63 MiB file took 0.59 seconds to compress instead of 0.66, and 0.13 to restore instead of 0.20 (median of 9 runs on one laptop).
 - `compress` checks the new archive by reading it back from the disk.
-- Both versions refuse a block that claims more data than it could ever need.
+- A block that claims more data than it could ever need is refused, so a prepared archive cannot use up the memory that way.
+
+The archive format is the same. Version 0.2.0 and older, and the Python version, refuse archives of files over 64 MiB.
+
+Known limits: one file per archive, and only file contents are stored (no name, date or permissions). Files of several GB were tested on Windows only. Not tested on Macs with an Intel chip.
 
 ## 0.2.0 (2026-12-25)
 

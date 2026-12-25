@@ -273,6 +273,25 @@ class TestFailures(CliCase):
         self.assertEqual(sorted(os.listdir(self.dir)), ["in", "out"])
         self.assertEqual(self.read("out"), b"keep me")
 
+    @unittest.skipIf(os.name == "nt", "Windows cannot limit how much a program writes")
+    def test_failed_write_partway(self):
+        """As on a full disk, but with a limit on the size of written files."""
+        import resource
+        src = self.write("in", random.Random(8).randbytes(3 << 20))
+        self.assertEqual(self.run_cli("compress", src, self.path("arc"))[0], 0)
+        self.write("out", b"keep me")
+        program = [PROGRAM] if PROGRAM else [sys.executable, "-m", "bitweave"]
+        for command in (["compress", src], ["decompress", self.path("arc")]):
+            r = subprocess.run(
+                [*program, *command, self.path("out"), "--overwrite"], cwd=ROOT,
+                capture_output=True, encoding="utf-8", timeout=60,
+                restore_signals=False,  # keep ignoring the signal, so that writing gives an error
+                preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 20, 1 << 20)))
+            self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+            self.assertIn("arge", r.stderr)  # "File too large"
+            self.assertEqual(sorted(os.listdir(self.dir)), ["arc", "in", "out"])
+            self.assertEqual(self.read("out"), b"keep me")
+
     @unittest.skipUnless(PROGRAM, "the Python version is tested with a simulated Ctrl+C")
     def test_ctrl_c_leaves_nothing_behind(self):
         src = self.write("in", random.Random(7).randbytes(32 << 20))

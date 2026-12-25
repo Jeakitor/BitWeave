@@ -252,3 +252,9 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Structure first:** `decompress` checks all block records before restoring anything, then reads the file a second time.
 - **Limit per block:** a body longer than 32 bits per byte plus the largest header is refused, so one block cannot claim gigabytes of memory. No BitWeave version ever wrote such a block.
 - **Known limit:** a small archive can restore to a very large file, as with ZIP. `inspect` shows the size beforehand.
+
+### D39 — Folders and several files (format v3)
+- **Date:** 2026-12-25 · **Status:** accepted (owner, 2026-12-25), nothing built
+- **Proposal:** [format-v3-proposal.md](../architecture/format-v3-proposal.md), with measurements.
+- **Decided:** files are joined, ordered by path; single files stay version 2; restoring always makes a new folder; links stop `compress` unless `--skip-links` is given; names that Windows cannot store are refused only when restoring there; the Python version gets it too, up to 64 MiB.
+- **Order:** after the release of 0.3.0.

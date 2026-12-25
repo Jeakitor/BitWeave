@@ -4,7 +4,7 @@ A lossless file compressor built from scratch, with its own algorithms and archi
 
 The design splits a file into independent blocks, compresses each one with its own LZ77 + Huffman coder, and stores a block as is when that would be smaller. Two simpler codecs, Huffman and LZW, can be tried as well. Per-block choices and costs are reported, so you can see why each codec was picked.
 
-**Early version (0.2.0).** Keep your original files. The command is one small program for Windows, Linux and macOS that uses all processor cores. Its archives are about as small as gzip's in our tests ([comparison](docs/benchmarks/comparison-2026-12-24.md)). A slower Python version with the same results serves as the readable reference.
+**Early version (0.3.0).** Keep your original files. The command is one small program for Windows, Linux and macOS that uses all processor cores. Its archives are about as small as gzip's in our tests ([comparison](docs/benchmarks/comparison-2026-12-24.md)). A slower Python version with the same results serves as the readable reference.
 
 ## Status
 
@@ -17,6 +17,7 @@ The design splits a file into independent blocks, compresses each one with its o
 | Command-line tool | done |
 | Benchmarks | done for v1 and v2 ([results](docs/benchmarks/results-2026-12-23-v2.md)) |
 | Rust version | core and command done, same archives as the Python version ([plan](docs/architecture/rust-core-proposal.md)) |
+| Folders and several files per archive | planned ([format](docs/architecture/format-v3-proposal.md)) |
 | GUI | not started |
 
 "Done" means implemented with passing tests.
@@ -61,9 +62,9 @@ Download the file for your system from the [releases page](https://github.com/Je
 
 | System | File |
 |---|---|
-| Windows (x64) | `bitweave-0.2.0-windows-x64.zip` |
-| Linux (x64) | `bitweave-0.2.0-linux-x64.tar.gz` |
-| macOS (Apple chip) | `bitweave-0.2.0-macos-arm64.tar.gz` |
+| Windows (x64) | `bitweave-0.3.0-windows-x64.zip` |
+| Linux (x64) | `bitweave-0.3.0-linux-x64.tar.gz` |
+| macOS (Apple chip) | `bitweave-0.3.0-macos-arm64.tar.gz` |
 
 ```
 .\bitweave.exe --version     # Windows
@@ -73,9 +74,9 @@ Download the file for your system from the [releases page](https://github.com/Je
 **Check the download.** The release has a file `SHA256SUMS`. This must print the same value as the line for your file (capital or small letters do not matter):
 
 ```
-Get-FileHash bitweave-0.2.0-windows-x64.zip            # Windows PowerShell
-sha256sum bitweave-0.2.0-linux-x64.tar.gz              # Linux
-shasum -a 256 bitweave-0.2.0-macos-arm64.tar.gz        # macOS
+Get-FileHash bitweave-0.3.0-windows-x64.zip            # Windows PowerShell
+sha256sum bitweave-0.3.0-linux-x64.tar.gz              # Linux
+shasum -a 256 bitweave-0.3.0-macos-arm64.tar.gz        # macOS
 ```
 
 **Warning about an unknown developer.** The programs are not signed, so Windows or macOS may stop them at first. If the value above matches, you can allow the program: on Windows with *More info → Run anyway*, on macOS under *System Settings → Privacy & Security*. You can also build it yourself, see below.
@@ -107,9 +108,9 @@ Exit codes: 0 success, 1 file or system error, 2 bad arguments, 3 malformed or d
 
 ### Rust and Python version
 
-On one laptop (12 threads) the Rust version compresses a 64 MiB test file in 0.65 seconds and restores it in 0.2, including reading, writing and checking. From version 0.3.0 on (not released yet) it works in pieces, so memory use does not grow with the file: 100 to 150 MiB for files from 63 MiB to 4.25 GiB in our tests.
+On one laptop (12 threads) the Rust version compresses a 64 MiB test file in 0.65 seconds and restores it in 0.2, including reading, writing and checking. It works in pieces, so memory use hardly grows with the file: 100 to 150 MiB for files from 63 MiB to 4.25 GiB in our tests.
 
-Differences from the Python version: files over 64 MiB work from version 0.3.0 on, options cannot be shortened, system error messages are worded differently, and a hard link to the input may be replaced (the input keeps its data).
+Differences from the Python version: files over 64 MiB work, options cannot be shortened, system error messages are worded differently, and a hard link to the input may be replaced (the input keeps its data).
 
 ## Results so far
 
@@ -154,7 +155,7 @@ py tests/compare.py target/release/examples/pipe
 
 - **Downloads:** none. Tested on current versions of Windows, Ubuntu Linux and macOS (Apple chip).
 - **Python version:** Python 3.10 or newer, standard library only. Tested on Linux with Python 3.10 to 3.15 and on Windows with 3.15.
-- Maximum supported input: 64 MiB. The Rust version in this repository, which will become 0.3.0, accepts up to 1 TiB (largest file tested: 4.25 GiB).
+- Maximum supported input: 1 TiB (largest file tested: 4.25 GiB, on Windows). Python version: 64 MiB.
 
 ## How it was made
 

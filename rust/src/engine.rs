@@ -264,6 +264,55 @@ mod tests {
         }
     }
 
+    /// A disk with room for `free` bytes.
+    struct SmallDisk {
+        file: Cursor<Vec<u8>>,
+        free: usize,
+    }
+
+    impl Write for SmallDisk {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            let room = self.free.saturating_sub(self.file.position() as usize);
+            if room == 0 && !data.is_empty() {
+                return Err(std::io::ErrorKind::StorageFull.into());
+            }
+            self.file.write(&data[..room.min(data.len())])
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Seek for SmallDisk {
+        fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+            self.file.seek(to)
+        }
+    }
+
+    #[test]
+    fn a_full_disk_is_reported() {
+        let data = b"the cat sat on the mat. ".repeat(300);
+        let (archive, _) = compress(&data, 1024, Try::Default).unwrap();
+        let disk = |free| {
+            let file = Cursor::new(Vec::new());
+            std::io::BufWriter::with_capacity(100, SmallDisk { file, free })
+        };
+        let limits = [archive.len(), data.len()].map(|n| [n - 1, n]);
+        for free in (0..data.len()).step_by(97).chain(limits.concat()) {
+            let result = compress_stream(&data[..], disk(free), 1024, Try::Default, |_| ());
+            match result {
+                Ok(_) => assert!(free >= archive.len()),
+                Err(e) => assert!(free < archive.len() && matches!(e, Error::Write(_))),
+            }
+            let result = decompress_stream(Cursor::new(&archive), archive.len() as u64, disk(free));
+            match result {
+                Ok(_) => assert_eq!(free, data.len()),
+                Err(e) => assert!(free < data.len() && matches!(e, Error::Write(_))),
+            }
+        }
+    }
+
     #[test]
     fn threads_keep_the_order() {
         for (count, threads) in [(0, 4), (1, 4), (1000, 1), (1000, 7), (3, 64)] {

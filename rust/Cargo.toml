@@ -1,6 +1,6 @@
 [package]
 name = "bitweave"
-version = "0.3.0-dev"
+version = "0.3.0"
 edition = "2024"
 description = "Lossless block compressor with its own LZ77, Huffman and LZW codecs and archive format"
 license = "Apache-2.0"
