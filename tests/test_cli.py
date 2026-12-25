@@ -22,7 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROGRAM = os.environ.get("BITWEAVE_PROGRAM")
 if PROGRAM:
     PROGRAM = os.path.abspath(PROGRAM)
-python_only = unittest.skipIf(PROGRAM, "replaces parts of the Python version")
+python_only = unittest.skipIf(PROGRAM, "tests something only the Python version has")
 TEXT = b"The quick brown fox jumps over the lazy dog. " * 60  # 2700 bytes
 
 
@@ -171,8 +171,23 @@ class TestFailures(CliCase):
         for wrong in (arc[:60], arc + bytes(20000), arc[:10], b""):
             code, _, err = self.run_cli("inspect", self.write("a.bwv", wrong))
             self.assertEqual(code, 3)
-            self.assertIn("bad archive: file ", err)
+            self.assertIn("bad archive: ", err)
 
+    @unittest.skipUnless(PROGRAM, "the Python version refuses files over 64 MiB")
+    def test_file_over_the_python_limit(self):
+        src, arc, out = self.path("big"), self.path("big.bwv"), self.path("back")
+        with open(src, "wb") as f:
+            f.truncate(A.MAX_ORIGINAL)
+            f.seek(0, os.SEEK_END)
+            f.write(b"end")
+        self.assertEqual(self.run_cli("compress", src, arc)[0], 0)
+        self.assertEqual(self.run_cli("decompress", arc, out)[0], 0)
+        with open(src, "rb") as a, open(out, "rb") as b:
+            self.assertTrue(a.read() == b.read())
+        with self.assertRaises(A.SizeLimitError):
+            A.read_archive_file(arc)
+
+    @python_only
     def test_cli03_input_over_limit(self):
         with open(self.path("big"), "wb") as f:
             f.truncate(A.MAX_ORIGINAL + 1)

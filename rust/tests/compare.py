@@ -55,6 +55,8 @@ def python(operation, data, block_size=0):
 def check(rust, operation, data, block_size=0):
     """Return the common answer, or save the input and stop if there is none."""
     ours, theirs = python(operation, data, block_size), rust.call(operation, data, block_size)
+    if operation == DECOMPRESS and ours[0] == b"S" and theirs[0] in b"AS":
+        return ours  # Rust has a higher size limit, so it may find another reason to refuse
     if ours != theirs:
         Path("difference.tmp").write_bytes(data)
         sys.exit(f"DIFFERENT for operation {operation}, block size {block_size}; the input is in "

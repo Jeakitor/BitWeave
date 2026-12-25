@@ -2,7 +2,9 @@
 //!
 //! Version 2 has the same layout as version 1 and adds codec 3. Version 2 is written; both are read.
 
-use crate::{Error, Result, bad};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+
+use crate::{Error, Result, bad, read_error};
 
 pub const MAGIC: [u8; 4] = *b"BWV\0";
 pub const VERSION: u8 = 2;
@@ -10,7 +12,9 @@ pub const HEADER_SIZE: usize = 53; // magic, version u8, block size u32, size u6
 pub const BLOCK_HEADER_SIZE: usize = 5; // codec u8, body length u32
 pub const MIN_BLOCK_SIZE: usize = 1024;
 pub const MAX_BLOCK_SIZE: usize = 1 << 20;
-pub const MAX_ORIGINAL: u64 = 64 << 20;
+/// Refuses the absurd sizes a damaged header can claim. The block count always fits its 32 bits.
+pub const MAX_ORIGINAL: u64 = 1 << 40;
+const _: () = assert!(MAX_ORIGINAL / MIN_BLOCK_SIZE as u64 <= u32::MAX as u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Codec {
@@ -54,20 +58,18 @@ impl Header {
         (self.original_size - start).min(self.block_size as u64) as usize
     }
 
+    /// Codes are at most 32 bits per original byte. The rest of a body is at most
+    /// Huffman 32 + 256 + 4 bytes, LZ77 34 + 265 + 3 + 20 + 4 bytes.
+    fn body_overhead(&self) -> u64 {
+        if self.version == 1 { 292 } else { 326 }
+    }
+
     /// Smallest and largest possible archive with this header.
     pub fn archive_size_bounds(&self) -> std::ops::RangeInclusive<u64> {
-        // Codes are at most 32 bits per original byte. The rest of a body is at most
-        // Huffman 32 + 256 + 4 bytes, LZ77 34 + 265 + 3 + 20 + 4 bytes.
-        let overhead = if self.version == 1 { 292 } else { 326 };
-        let least = (HEADER_SIZE + BLOCK_HEADER_SIZE * self.block_count) as u64;
-        least..=least + overhead * self.block_count as u64 + 4 * self.original_size
+        let count = self.block_count as u64;
+        let least = HEADER_SIZE as u64 + BLOCK_HEADER_SIZE as u64 * count;
+        least..=least + self.body_overhead() * count + 4 * self.original_size
     }
-}
-
-pub fn too_large(size: u64) -> Error {
-    Error::SizeLimit(format!(
-        "original size {size} exceeds the {MAX_ORIGINAL}-byte limit"
-    ))
 }
 
 pub fn parse_header(head: &[u8; HEADER_SIZE]) -> Result<Header> {
@@ -92,7 +94,9 @@ pub fn parse_header(head: &[u8; HEADER_SIZE]) -> Result<Header> {
         ));
     }
     if original_size > MAX_ORIGINAL {
-        return Err(too_large(original_size));
+        return Err(Error::SizeLimit(format!(
+            "original size {original_size} exceeds the {MAX_ORIGINAL}-byte limit"
+        )));
     }
     Ok(Header {
         version,
@@ -103,60 +107,152 @@ pub fn parse_header(head: &[u8; HEADER_SIZE]) -> Result<Header> {
     })
 }
 
-/// Start an archive. The block records follow, each added with `push_block`.
-pub(crate) fn write_header(h: &Header) -> Vec<u8> {
-    let mut out = Vec::from(MAGIC);
-    out.push(VERSION);
-    out.extend((h.block_size as u32).to_le_bytes());
-    out.extend(h.original_size.to_le_bytes());
-    out.extend((h.block_count as u32).to_le_bytes());
-    out.extend(h.sha256);
-    out
+pub(crate) fn write_header(out: &mut impl Write, h: &Header) -> io::Result<()> {
+    out.write_all(&MAGIC)?;
+    out.write_all(&[VERSION])?;
+    out.write_all(&(h.block_size as u32).to_le_bytes())?;
+    out.write_all(&h.original_size.to_le_bytes())?;
+    out.write_all(&(h.block_count as u32).to_le_bytes())?;
+    out.write_all(&h.sha256)
 }
 
-pub(crate) fn push_block(archive: &mut Vec<u8>, codec: Codec, body: &[u8]) {
-    archive.push(codec as u8);
-    archive.extend((body.len() as u32).to_le_bytes());
-    archive.extend(body);
+pub(crate) fn write_block(out: &mut impl Write, codec: Codec, body: &[u8]) -> io::Result<()> {
+    out.write_all(&[codec as u8])?;
+    out.write_all(&(body.len() as u32).to_le_bytes())?;
+    out.write_all(body)
 }
 
-/// Check the structure and return the header and the blocks. Bodies are not decoded.
-pub fn unpack(data: &[u8]) -> Result<(Header, Vec<(Codec, &[u8])>)> {
-    let Some((head, mut rest)) = data.split_first_chunk() else {
-        return bad("archive shorter than header");
-    };
-    let h = parse_header(head)?;
-    if !h.archive_size_bounds().contains(&(data.len() as u64)) {
-        return bad(format!("archive size {} outside valid bounds", data.len()));
-    }
-    let mut blocks = Vec::with_capacity(h.block_count); // the size check above limits this
-    for i in 0..h.block_count {
-        let Some((&[id, a, b, c, d], after)) = rest.split_first_chunk() else {
-            return bad(format!("block {i}: truncated block header"));
+/// Reads an archive block by block and checks its structure. Bodies are not decoded.
+pub struct Reader<R> {
+    input: R,
+    pub header: Header,
+    next: usize, // number of the next block
+    left: u64,   // bytes from here to the end of the archive
+}
+
+impl<R: Read + Seek> Reader<R> {
+    /// Checks the whole structure first, so that damage there is found before any work is done.
+    /// `size` is the length of the archive.
+    pub fn new(input: R, size: u64) -> Result<Self> {
+        if size < HEADER_SIZE as u64 {
+            return bad("archive shorter than header");
+        }
+        let mut reader = Reader {
+            input,
+            header: Header {
+                version: VERSION,
+                block_size: MIN_BLOCK_SIZE,
+                original_size: 0,
+                block_count: 0,
+                sha256: [0; 32],
+            },
+            next: 0,
+            left: size,
         };
+        let mut head = [0; HEADER_SIZE];
+        reader.read(&mut head)?;
+        reader.header = parse_header(&head)?;
+        if !reader.header.archive_size_bounds().contains(&size) {
+            return bad(format!("archive size {size} outside valid bounds"));
+        }
+        while let Some((_, body_len)) = reader.next_block()? {
+            reader.skip_body(body_len)?;
+        }
+        // back to the first block
+        let start = SeekFrom::Current(-((size - HEADER_SIZE as u64) as i64));
+        reader.input.seek(start).map_err(read_error)?;
+        reader.next = 0;
+        reader.left = size - HEADER_SIZE as u64;
+        Ok(reader)
+    }
+
+    fn read(&mut self, buffer: &mut [u8]) -> Result<()> {
+        self.left -= buffer.len() as u64;
+        match self.input.read_exact(buffer) {
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                bad("archive changed while reading")
+            }
+            result => result.map_err(read_error),
+        }
+    }
+
+    /// Codec and body length of the next block, or None after the last one. The body must be
+    /// read or skipped before the next call.
+    pub fn next_block(&mut self) -> Result<Option<(Codec, usize)>> {
+        let (h, i) = (&self.header, self.next);
+        if i == h.block_count {
+            if self.left > 0 {
+                return bad(format!("{} unexpected trailing bytes", self.left));
+            }
+            return Ok(None);
+        }
+        let (version, original_len) = (h.version, h.block_length(i));
+        let longest = 4 * original_len as u64 + h.body_overhead();
+        if self.left < BLOCK_HEADER_SIZE as u64 {
+            return bad(format!("block {i}: truncated block header"));
+        }
+        let mut record = [0; BLOCK_HEADER_SIZE];
+        self.read(&mut record)?;
+        let [id, a, b, c, d] = record;
         let body_len = u32::from_le_bytes([a, b, c, d]) as usize;
-        let Some(codec) = Codec::from_id(id, h.version) else {
+        let Some(codec) = Codec::from_id(id, version) else {
             return bad(format!(
-                "block {i}: invalid codec id {id} for version {}",
-                h.version
+                "block {i}: invalid codec id {id} for version {version}"
             ));
         };
-        let Some((body, after)) = after.split_at_checked(body_len) else {
+        if body_len as u64 > self.left {
             return bad(format!(
                 "block {i}: body length {body_len} exceeds remaining data"
             ));
-        };
-        if codec == Codec::Raw && body_len != h.block_length(i) {
+        }
+        if codec == Codec::Raw && body_len != original_len {
             return bad(format!(
-                "block {i}: raw body length {body_len} != {}",
-                h.block_length(i)
+                "block {i}: raw body length {body_len} != {original_len}"
             ));
         }
-        blocks.push((codec, body));
-        rest = after;
+        // limits the memory for one block
+        if body_len as u64 > longest {
+            return bad(format!(
+                "block {i}: body length {body_len} impossible for {original_len} bytes"
+            ));
+        }
+        self.next += 1;
+        Ok(Some((codec, body_len)))
     }
-    if !rest.is_empty() {
-        return bad(format!("{} unexpected trailing bytes", rest.len()));
+
+    pub fn read_body(&mut self, body_len: usize) -> Result<Vec<u8>> {
+        let mut body = vec![0; body_len];
+        self.read(&mut body)?;
+        Ok(body)
     }
-    Ok((h, blocks))
+
+    pub fn skip_body(&mut self, body_len: usize) -> Result<()> {
+        self.left -= body_len as u64;
+        self.input
+            .seek_relative(body_len as i64)
+            .map_err(read_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn size_limit() {
+        let header = |original_size: u64| {
+            let mut out = Vec::new();
+            let h = Header {
+                version: VERSION,
+                block_size: MAX_BLOCK_SIZE,
+                original_size,
+                block_count: original_size.div_ceil(MAX_BLOCK_SIZE as u64) as usize,
+                sha256: [0; 32],
+            };
+            write_header(&mut out, &h).unwrap();
+            parse_header(&out.try_into().unwrap())
+        };
+        assert_eq!(header(MAX_ORIGINAL).unwrap().original_size, MAX_ORIGINAL);
+        assert!(matches!(header(MAX_ORIGINAL + 1), Err(Error::SizeLimit(_))));
+    }
 }

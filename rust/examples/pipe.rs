@@ -31,6 +31,7 @@ fn main() -> std::io::Result<()> {
                     Error::Archive(_) => b'A',
                     Error::SizeLimit(_) => b'S',
                     Error::Argument(_) => b'V',
+                    Error::Read(_) | Error::Write(_) => b'F',
                 };
                 (kind, e.to_string().into_bytes())
             }

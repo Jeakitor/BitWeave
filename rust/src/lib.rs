@@ -21,12 +21,20 @@ pub enum Error {
     SizeLimit(String),
     /// The caller asked for something impossible, such as a wrong block size.
     Argument(String),
+    /// Reading the input failed.
+    Read(String),
+    /// Writing the output failed.
+    Write(String),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Error::Archive(m) | Error::SizeLimit(m) | Error::Argument(m) => f.write_str(m),
+            Error::Archive(m)
+            | Error::SizeLimit(m)
+            | Error::Argument(m)
+            | Error::Read(m)
+            | Error::Write(m) => f.write_str(m),
         }
     }
 }
@@ -38,4 +46,12 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Shorthand for the most common failure.
 fn bad<T>(message: impl Into<String>) -> Result<T> {
     Err(Error::Archive(message.into()))
+}
+
+fn read_error(e: std::io::Error) -> Error {
+    Error::Read(e.to_string())
+}
+
+fn write_error(e: std::io::Error) -> Error {
+    Error::Write(e.to_string())
 }

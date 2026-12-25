@@ -1,8 +1,14 @@
 # Changelog
 
+## 0.3.0 (in development)
+
+- The Rust version handles files up to 1 TiB (before: 64 MiB). It works in pieces, so the memory it needs no longer grows with the file: 100 to 150 MiB for files from 63 MiB to 4.25 GiB on one laptop with 12 threads. The archive format is the same, but version 0.2.0 and older refuse archives of files over 64 MiB.
+- `compress` checks the new archive by reading it back from the disk.
+- Both versions refuse a block that claims more data than it could ever need.
+
 ## 0.2.0 (2026-12-25)
 
-- **New program written in Rust.** It does not need Python and uses all processor cores. On one laptop it compresses a 64 MiB file in 0.65 seconds; the Python version needed 39 seconds for a file of that size.
+- **New program written in Rust.** It does not need Python and uses all processor cores. On one laptop it compresses a 64 MiB file in about 0.6 seconds; the Python version needs about 32 seconds for similar data. (Corrected after the release: the published notes compared two different test files.)
 - Ready-made downloads for Windows (x64), Linux (x64) and macOS (Apple chip). They are not signed, so Windows and macOS may warn about an unknown developer. The README explains how to check a download.
 - Both versions write the same archives, in the same format as 0.1.0. Old archives still open.
 - `compress` checks that the new archive restores the input before writing it.

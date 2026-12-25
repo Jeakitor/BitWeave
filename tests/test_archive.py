@@ -156,6 +156,17 @@ class TestPackUnpack(unittest.TestCase):
         h, blocks = A.unpack(arc)
         self.assertEqual(blocks, [(A.CODEC_HUFFMAN, b"\x01\x02")])
 
+    def test_body_longer_than_any_code_can_be(self):
+        longest = 4 * 10 + A.MAX_BODY_OVERHEAD[A.VERSION]
+        first = (A.CODEC_HUFFMAN, bytes(1024))  # leaves room in the limit for the whole archive
+        for size in (longest, longest + 1):
+            arc = A.pack(1034, 1024, SHA0, [first, (A.CODEC_LZ77, bytes(size))])
+            if size == longest:
+                self.assertEqual(len(A.unpack(arc)[1]), 2)
+            else:
+                with self.assertRaisesRegex(A.ArchiveError, "block 1: .* impossible for 10 bytes"):
+                    A.unpack(arc)
+
     def test_pack_rejects_bad_arguments(self):
         with self.assertRaises(ValueError):
             A.pack(10, 1000, SHA0, [(0, b"x" * 10)])

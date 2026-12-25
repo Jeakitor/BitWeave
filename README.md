@@ -96,7 +96,7 @@ bitweave --version
 
 For the Python version, `py -m bitweave` works everywhere, and in the project folder also without installing.
 
-- `compress` restores the new archive in memory and compares it with the input before writing it.
+- `compress` restores the new archive and compares checksums before the file gets its name.
 - An existing output file is left alone unless `--overwrite` is given. The input and output can never be the same file.
 - `--report` shows the size each codec reached for each block.
 - `--all-codecs` also tries Huffman and LZW alone. It is slower and rarely smaller, but useful with `--report` to compare them.
@@ -107,9 +107,9 @@ Exit codes: 0 success, 1 file or system error, 2 bad arguments, 3 malformed or d
 
 ### Rust and Python version
 
-On one laptop (12 threads) the Rust version compresses a 64 MiB test file in 0.65 seconds and restores it in 0.2, including reading, writing and checking. It needed up to 215 MiB of memory for that.
+On one laptop (12 threads) the Rust version compresses a 64 MiB test file in 0.65 seconds and restores it in 0.2, including reading, writing and checking. From version 0.3.0 on (not released yet) it works in pieces, so memory use does not grow with the file: 100 to 150 MiB for files from 63 MiB to 4.25 GiB in our tests.
 
-Differences from the Python version: options cannot be shortened, system error messages are worded differently, and a hard link to the input may be replaced (the input keeps its data).
+Differences from the Python version: files over 64 MiB work from version 0.3.0 on, options cannot be shortened, system error messages are worded differently, and a hard link to the input may be replaced (the input keeps its data).
 
 ## Results so far
 
@@ -122,7 +122,7 @@ Differences from the Python version: options cannot be shortened, system error m
 - Against the `gzip` program: the same total size, within 0.1 %. Smaller on source code, tables and long text; larger on program files and mixed data.
 - Compared with the Python version, Python's built-in gzip, which is compiled C code, compresses about 45 times as fast and decompresses about 44 times as fast.
 
-The default block size is 256 KiB. Larger blocks give smaller archives but need more memory to compress: about 11 MiB with 64 KiB blocks, 35 MiB with the default and 133 MiB with 1 MiB blocks. Details and limits: [results](docs/benchmarks/results-2026-12-23-v2.md) and [comparison with ZIP and gzip](docs/benchmarks/comparison-2026-12-24.md).
+The default block size is 256 KiB. Larger blocks give smaller archives but need more memory to compress. In the Python version: about 11 MiB with 64 KiB blocks, 35 MiB with the default and 133 MiB with 1 MiB blocks. Details and limits: [results](docs/benchmarks/results-2026-12-23-v2.md) and [comparison with ZIP and gzip](docs/benchmarks/comparison-2026-12-24.md).
 
 ## Use from Python
 
@@ -154,7 +154,7 @@ py tests/compare.py target/release/examples/pipe
 
 - **Downloads:** none. Tested on current versions of Windows, Ubuntu Linux and macOS (Apple chip).
 - **Python version:** Python 3.10 or newer, standard library only. Tested on Linux with Python 3.10 to 3.15 and on Windows with 3.15.
-- Maximum supported input: 64 MiB.
+- Maximum supported input: 64 MiB. The Rust version in this repository, which will become 0.3.0, accepts up to 1 TiB (largest file tested: 4.25 GiB).
 
 ## How it was made
 

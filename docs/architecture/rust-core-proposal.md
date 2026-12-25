@@ -1,6 +1,6 @@
 # Plan: a Rust version of BitWeave
 
-Status: accepted by the owner, 2026-12-24 (D36). Steps 1 and 2 are done. Step 3: GitHub builds the downloads from version 0.2.0 on ([how](../development/releasing.md)); winget and `pip` are left for later. Steps 4 and 5 are not started.
+Status: accepted by the owner, 2026-12-24 (D36). Steps 1 and 2 are done. Step 3: GitHub builds the downloads from version 0.2.0 on ([how](../development/releasing.md)); winget and `pip` are left for later. Step 4 is built and will be part of 0.3.0. Step 5 is not started.
 
 ## Result of step 1
 
@@ -56,7 +56,7 @@ The Python version stays in the repository as the readable reference. Both versi
 1. **Core library:** codecs, archive format and engine in Rust. Done when it gives the same bytes as Python, passes the same damage tests, and reads version 1 and 2 archives.
 2. **Command line:** the same commands, options and exit codes, using several processor cores. Done when the existing command-line tests pass against it.
 3. **Installing:** GitHub builds and tests the program for Windows, Linux and macOS and attaches it to each release. After that, look at winget and `pip`.
-4. **Large files:** process files in pieces instead of loading them whole, raise the 64 MiB limit, and test files of several GB.
+4. **Large files:** process files in pieces instead of loading them whole, raise the 64 MiB limit, and test files of several GB. Built 2026-12-25 (D38).
 5. **Later, with the GUI:** folders and several files in one archive, then encryption.
 
 The file format does not change in steps 1 to 3.

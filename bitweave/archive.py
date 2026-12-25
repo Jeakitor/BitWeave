@@ -128,6 +128,9 @@ def unpack(data):
             raise ArchiveError(f"block {i}: body length {body_len} exceeds remaining data")
         if codec == CODEC_RAW and body_len != block_length(h, i):
             raise ArchiveError(f"block {i}: raw body length {body_len} != {block_length(h, i)}")
+        if body_len > 4 * block_length(h, i) + MAX_BODY_OVERHEAD[h.version]:
+            raise ArchiveError(f"block {i}: body length {body_len} impossible for "
+                               f"{block_length(h, i)} bytes")
         blocks.append((codec, bytes(data[pos:pos + body_len])))
         pos += body_len
     if pos != len(data):

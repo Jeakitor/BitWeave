@@ -5,14 +5,13 @@
 //! 130 stopped with Ctrl+C.
 
 use std::ffi::OsString;
-use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::{self, Read, Write as _};
+use std::io::{self, BufReader, BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Mutex;
 
-use bitweave::archive::{self, Codec, HEADER_SIZE, MAX_BLOCK_SIZE, MAX_ORIGINAL, MIN_BLOCK_SIZE};
+use bitweave::archive::{Codec, MAX_BLOCK_SIZE, MIN_BLOCK_SIZE, Reader};
 use bitweave::engine::{self, DEFAULT_BLOCK_SIZE, Try};
 
 const HELP: &str = "\
@@ -166,76 +165,59 @@ fn check_output(path: &Path, overwrite: bool, source: &Path) -> Result<(), Failu
     Ok(())
 }
 
-/// Refuses files over the limit before reading them.
-fn read_input(path: &Path) -> Result<Vec<u8>, Failure> {
-    let file = File::open(path).map_err(at(path))?;
-    let mut size = file.metadata().map_err(at(path))?.len();
-    let mut data = Vec::new();
-    if size <= MAX_ORIGINAL {
-        // the limit also holds if the file grows meanwhile
-        size = file
-            .take(MAX_ORIGINAL + 1)
-            .read_to_end(&mut data)
-            .map_err(at(path))? as u64;
-    }
-    if size > MAX_ORIGINAL {
-        let message = format!("input exceeds the {MAX_ORIGINAL}-byte limit");
-        return Err(bitweave::Error::SizeLimit(message).into());
-    }
-    Ok(data)
-}
-
-/// Checks the size and the header before reading the rest.
-fn read_archive(path: &Path) -> Result<Vec<u8>, Failure> {
-    let bad = |message: String| Err(bitweave::Error::Archive(message).into());
+/// The file and its size.
+fn open(path: &Path) -> Result<(File, u64), Failure> {
     let file = File::open(path).map_err(at(path))?;
     let size = file.metadata().map_err(at(path))?.len();
-    let mut data = Vec::new();
-    let read =
-        |limit: u64, data: &mut Vec<u8>| (&file).take(limit).read_to_end(data).map_err(at(path));
-    read(HEADER_SIZE as u64, &mut data)?;
-    let Ok(head) = data.as_slice().try_into() else {
-        return bad("file shorter than archive header".into());
-    };
-    if !archive::parse_header(head)?
-        .archive_size_bounds()
-        .contains(&size)
-    {
-        return bad(format!(
-            "file size {size} outside valid bounds for this header"
-        ));
+    Ok((file, size))
+}
+
+/// Adds the right file name to reading and writing errors.
+fn name_files(input: &Path, output: &Path) -> impl Fn(bitweave::Error) -> Failure {
+    let (input, output) = (input.to_owned(), output.to_owned());
+    move |e| match e {
+        bitweave::Error::Read(m) => Failure::File(format!("{}: {m}", input.display())),
+        bitweave::Error::Write(m) => Failure::File(format!("{}: {m}", output.display())),
+        e => Failure::Core(e),
     }
-    read(size - HEADER_SIZE as u64 + 1, &mut data)?; // one more, to notice a growing file
-    if data.len() as u64 != size {
-        return bad("file changed while reading".into());
-    }
-    Ok(data)
 }
 
 /// The unfinished output, for `stop` to remove. Creating, renaming and removing it only happen
 /// while this is locked, so Ctrl+C never meets a half-done step.
 static UNFINISHED: Mutex<Option<PathBuf>> = Mutex::new(None);
 
-/// Write beside the target, then rename, so a failure never leaves a partial output.
-fn write_output(path: &Path, data: &[u8]) -> Result<(), Failure> {
+/// Let `fill` write a file beside the target, then rename it, so a failure never leaves a partial
+/// output.
+fn write_output<T>(
+    path: &Path,
+    fill: impl FnOnce(&mut File) -> Result<T, Failure>,
+) -> Result<T, Failure> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(format!(".{}.tmp", std::process::id()));
     let tmp = PathBuf::from(tmp);
     let mut unfinished = UNFINISHED.lock().unwrap();
-    let mut file = File::create_new(&tmp).map_err(at(&tmp))?;
+    let mut file = File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(at(&tmp))?;
     *unfinished = Some(tmp.clone());
     drop(unfinished);
 
-    let written = file.write_all(data);
+    let filled = fill(&mut file);
     drop(file); // Windows cannot rename an open file
 
     let mut unfinished = UNFINISHED.lock().unwrap();
-    let result = written.and_then(|()| fs::rename(&tmp, path));
+    let result = filled.and_then(|value| {
+        fs::rename(&tmp, path).map_err(at(path))?;
+        Ok(value)
+    });
     if result.is_err() {
         let _ = fs::remove_file(&tmp); // the first error is the one to report
     }
     *unfinished = None;
-    result.map_err(at(path))
+    result
 }
 
 /// Ctrl+C: runs on its own thread while the command is still working.
@@ -250,7 +232,7 @@ fn stop() {
 }
 
 // ---------- commands ----------
-// They return the text for stdout. It never contains file names, as in the Python version.
+// `out` is stdout. File names are never written there, as in the Python version.
 
 fn size_summary(original: u64, archive: u64) -> String {
     if original == 0 {
@@ -261,88 +243,120 @@ fn size_summary(original: u64, archive: u64) -> String {
     format!("{original} -> {archive} bytes, ratio {ratio:.3}, saved {saved:.2}%")
 }
 
-/// Success must mean that the input can really be restored.
-fn check_archive(archive: &[u8], data: &[u8]) -> Result<(), Failure> {
-    match engine::decompress(archive) {
-        Ok(restored) if restored == data => Ok(()),
-        _ => Err(Failure::Check),
+/// Read a new archive back from the disk and restore it, without keeping the result. Success must
+/// mean that the input can really be restored: its checksum is in the archive.
+fn check_archive(file: &mut File, path: &Path) -> Result<u64, Failure> {
+    let size = file.metadata().map_err(at(path))?.len();
+    file.rewind().map_err(at(path))?;
+    match engine::decompress_stream(BufReader::new(file), size, io::sink()) {
+        Ok(_) => Ok(size),
+        Err(bitweave::Error::Read(m)) => Err(Failure::File(format!("{}: {m}", path.display()))),
+        Err(_) => Err(Failure::Check),
     }
 }
 
-fn compress(input: &Path, output: &Path, options: &Options) -> Result<String, Failure> {
+fn compress(
+    input: &Path,
+    output: &Path,
+    options: &Options,
+    out: &mut impl Write,
+) -> Result<(), Failure> {
     check_output(output, options.overwrite, input)?;
-    let data = read_input(input)?;
-    let codecs = if options.all_codecs {
-        Try::All
+    let (source, _) = open(input)?;
+    let (codecs, tried) = if options.all_codecs {
+        (Try::All, &Codec::ALL[..])
     } else {
-        Try::Default
+        (Try::Default, &[Codec::Raw, Codec::Lz77][..])
     };
-    let (archive, infos) = engine::compress(&data, options.block_size, codecs)?;
-    check_archive(&archive, &data)?;
-    write_output(output, &archive)?;
-
-    let mut text = String::new();
+    let mut report = String::new();
     if options.report {
-        let tried = match codecs {
-            Try::All => &Codec::ALL[..],
-            _ => &[Codec::Raw, Codec::Lz77],
-        };
         let names: String = tried.iter().map(|c| format!(" {:>9}", c.name())).collect();
-        _ = writeln!(text, "{:>6} {:>9}{names}  chosen", "block", "original");
-        for (i, info) in infos.iter().enumerate() {
+        report = format!("{:>6} {:>9}{names}  chosen\n", "block", "original");
+    }
+    let mut count = 0;
+    let add_to_report = |info: engine::BlockInfo| {
+        if options.report {
             let sizes: String = info.sizes.iter().map(|(_, n)| format!(" {n:>9}")).collect();
             let (len, name) = (info.original_len, info.codec.name());
-            _ = writeln!(text, "{i:>6} {len:>9}{sizes}  {name}");
+            report += &format!("{count:>6} {len:>9}{sizes}  {name}\n");
+            count += 1;
         }
-    }
-    let summary = size_summary(data.len() as u64, archive.len() as u64);
-    Ok(text + &summary + ", restore checked\n")
+    };
+    let (header, size) = write_output(output, move |file| {
+        let writer = BufWriter::new(&mut *file);
+        let header =
+            engine::compress_stream(source, writer, options.block_size, codecs, add_to_report)
+                .map_err(name_files(input, output))?;
+        Ok((header, check_archive(file, output)?))
+    })?;
+    let summary = size_summary(header.original_size, size);
+    writeln!(out, "{report}{summary}, restore checked").map_err(at_stdout)
 }
 
-fn decompress(input: &Path, output: &Path, options: &Options) -> Result<String, Failure> {
+fn decompress(
+    input: &Path,
+    output: &Path,
+    options: &Options,
+    out: &mut impl Write,
+) -> Result<(), Failure> {
     check_output(output, options.overwrite, input)?;
-    let data = engine::decompress(&read_archive(input)?)?;
-    write_output(output, &data)?;
-    Ok(format!("{} bytes restored, SHA-256 matches\n", data.len()))
+    let (archive, size) = open(input)?;
+    let header = write_output(output, move |file| {
+        engine::decompress_stream(BufReader::new(archive), size, BufWriter::new(file))
+            .map_err(name_files(input, output))
+    })?;
+    let restored = header.original_size;
+    writeln!(out, "{restored} bytes restored, SHA-256 matches").map_err(at_stdout)
 }
 
-fn inspect(path: &Path) -> Result<String, Failure> {
-    let data = read_archive(path)?;
-    let (h, blocks) = archive::unpack(&data)?;
+fn inspect(path: &Path, out: &mut impl Write) -> Result<(), Failure> {
+    let (file, size) = open(path)?;
+    let failed = name_files(path, path);
+    let mut reader = Reader::new(BufReader::new(file), size).map_err(&failed)?;
+    let h = reader.header.clone();
     let digest: String = h.sha256.iter().map(|b| format!("{b:02x}")).collect();
-    let mut text = format!(
-        "version     {}\nblock size  {}\nblocks      {}\nsha-256     {digest}\nsize        {}\n",
-        h.version,
-        h.block_size,
-        h.block_count,
-        size_summary(h.original_size, data.len() as u64)
-    );
-    if !blocks.is_empty() {
-        _ = writeln!(
-            text,
-            "\n{:>6} {:>9} {:>9}  codec",
-            "block", "original", "stored"
-        );
+    let summary = size_summary(h.original_size, size);
+    write!(
+        out,
+        "version     {}\nblock size  {}\nblocks      {}\nsha-256     {digest}\nsize        {summary}\n",
+        h.version, h.block_size, h.block_count
+    )
+    .map_err(at_stdout)?;
+    if h.block_count > 0 {
+        let (a, b, c) = ("block", "original", "stored");
+        writeln!(out, "\n{a:>6} {b:>9} {c:>9}  codec").map_err(at_stdout)?;
     }
-    for (i, (codec, body)) in blocks.iter().enumerate() {
-        let (len, stored, name) = (h.block_length(i), body.len(), codec.name());
-        _ = writeln!(text, "{i:>6} {len:>9} {stored:>9}  {name}");
+    for i in 0.. {
+        let Some((codec, stored)) = reader.next_block().map_err(&failed)? else {
+            break;
+        };
+        reader.skip_body(stored).map_err(&failed)?;
+        let (len, name) = (h.block_length(i), codec.name());
+        writeln!(out, "{i:>6} {len:>9} {stored:>9}  {name}").map_err(at_stdout)?;
     }
-    Ok(text + "\nLayout only: block contents were not decoded or checked.\n")
+    let note = "Layout only: block contents were not decoded or checked.";
+    writeln!(out, "\n{note}").map_err(at_stdout)
+}
+
+/// Not print!, which panics when the reader has gone, as in `bitweave inspect x | head`.
+fn at_stdout(e: io::Error) -> Failure {
+    at(Path::new("output"))(e)
 }
 
 fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Failure> {
-    let text = match parse(args).map_err(Failure::Usage)? {
-        Command::Help => HELP.to_owned(),
-        Command::Version => format!("bitweave {}\n", env!("CARGO_PKG_VERSION")),
-        Command::Compress(input, output, options) => compress(&input, &output, &options)?,
-        Command::Decompress(input, output, options) => decompress(&input, &output, &options)?,
-        Command::Inspect(path) => inspect(&path)?,
-    };
-    // not print!, which panics when the reader has gone, as in `bitweave inspect x | head`
-    io::stdout()
-        .write_all(text.as_bytes())
-        .map_err(at(Path::new("output")))
+    let mut out = BufWriter::new(io::stdout().lock());
+    match parse(args).map_err(Failure::Usage)? {
+        Command::Help => out.write_all(HELP.as_bytes()).map_err(at_stdout)?,
+        Command::Version => {
+            writeln!(out, "bitweave {}", env!("CARGO_PKG_VERSION")).map_err(at_stdout)?
+        }
+        Command::Compress(input, output, options) => compress(&input, &output, &options, &mut out)?,
+        Command::Decompress(input, output, options) => {
+            decompress(&input, &output, &options, &mut out)?
+        }
+        Command::Inspect(path) => inspect(&path, &mut out)?,
+    }
+    out.flush().map_err(at_stdout)
 }
 
 fn main() -> ExitCode {
@@ -355,6 +369,7 @@ fn main() -> ExitCode {
             bitweave::Error::Archive(m) => (3, format!("bad archive: {m}")),
             bitweave::Error::SizeLimit(m) => (4, format!("size limit: {m}")),
             bitweave::Error::Argument(m) => (2, m),
+            bitweave::Error::Read(m) | bitweave::Error::Write(m) => (1, m),
         },
         Err(Failure::Check) => {
             let m =
@@ -411,27 +426,41 @@ mod tests {
         }
     }
 
+    /// A new folder for one test.
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bitweave-{name}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     #[test]
     fn a_wrong_new_archive_is_noticed() {
+        let dir = folder("check");
         let (mut archive, _) = engine::compress(b"some data", 1024, Try::Default).unwrap();
-        assert!(check_archive(&archive, b"some data").is_ok());
-        assert!(matches!(
-            check_archive(&archive, b"other data"),
-            Err(Failure::Check)
-        ));
-        *archive.last_mut().unwrap() ^= 1;
-        assert!(matches!(
-            check_archive(&archive, b"some data"),
-            Err(Failure::Check)
-        ));
+        for damaged in [false, true] {
+            let target = dir.join(format!("{damaged}"));
+            let result = write_output(&target, |file| {
+                file.write_all(&archive).unwrap();
+                check_archive(file, &target)
+            });
+            if damaged {
+                assert!(matches!(result, Err(Failure::Check)));
+            } else {
+                assert!(matches!(result, Ok(size) if size == archive.len() as u64));
+            }
+            assert_eq!(target.exists(), !damaged);
+            *archive.last_mut().unwrap() ^= 1;
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_failed_write_leaves_nothing_behind() {
-        let dir = std::env::temp_dir().join(format!("bitweave-test-{}", std::process::id()));
+        let dir = folder("write");
         let target = dir.join("target");
         fs::create_dir_all(target.join("not empty")).unwrap(); // so the rename must fail
-        assert!(matches!(write_output(&target, b"x"), Err(Failure::File(_))));
+        let result = write_output(&target, |file| file.write_all(b"x").map_err(at(&target)));
+        assert!(matches!(result, Err(Failure::File(_))));
         let names: Vec<_> = fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name())

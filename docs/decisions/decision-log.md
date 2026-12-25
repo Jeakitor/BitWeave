@@ -242,3 +242,13 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Not signed:** Windows and macOS may warn about an unknown developer. Signing usually costs money.
 - **One version number** for the Rust and the Python version. The planned 0.1.1 was never released; its changes are part of 0.2.0. (Proposed 2026-12-25.)
 - **Later:** winget and `pip`.
+
+### D38 — Large files
+- **Date:** 2026-12-25 · **Status:** built while the owner was away, added at the owner's request the same day
+- **Work in pieces:** the Rust version reads, compresses and writes about 2 MiB per thread at a time. Memory depends on the number of threads and the block size, not on the file.
+- **Limit:** 1 TiB in the Rust version instead of 64 MiB (changes D15). A limit still protects against absurd sizes in a damaged header. The Python version keeps 64 MiB and stays the simple reference.
+- **Format unchanged.** The header holds the size and checksum, which are known only at the end, so it is written last. The output must therefore be a normal file, not a pipe.
+- **Check from disk:** the new archive is read back, restored and compared by SHA-256. Before, it was compared byte by byte in memory.
+- **Structure first:** `decompress` checks all block records before restoring anything, then reads the file a second time.
+- **Limit per block:** a body longer than 32 bits per byte plus the largest header is refused, so one block cannot claim gigabytes of memory. No BitWeave version ever wrote such a block.
+- **Known limit:** a small archive can restore to a very large file, as with ZIP. `inspect` shows the size beforehand.
