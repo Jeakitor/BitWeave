@@ -156,6 +156,7 @@ Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 - [Format v2](docs/architecture/bitweave-v2.md)
 - [Architecture v1](docs/architecture/bitweave-v1.md)
 - [Decision log](docs/decisions/decision-log.md)
+- [Making a release](docs/development/releasing.md)
 - [Benchmark methodology](docs/benchmarks/methodology.md)
 - [Comparison with ZIP and gzip](docs/benchmarks/comparison-2026-12-24.md)
 - History, no longer updated: [progress log](docs/development/progress-log.md), [AI assistance log](docs/development/ai-assistance-log.md), [test plan](docs/testing/test-plan.md)

@@ -1,6 +1,6 @@
 # Plan: a Rust version of BitWeave
 
-Status: accepted by the owner, 2026-12-24 (D36). Steps 1 and 2 are done; steps 3 to 5 are not started.
+Status: accepted by the owner, 2026-12-24 (D36). Steps 1 and 2 are done. Step 3 is in progress: GitHub can build the downloads, but nothing is released yet. Steps 4 and 5 are not started.
 
 ## Result of step 1
 

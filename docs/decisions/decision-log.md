@@ -232,3 +232,12 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Several cores:** blocks are compressed and restored in rounds of 2 MiB per thread and always joined in order, so the number of threads never changes the archive.
 - **Differences from the Python command:** no shortened options, other wording for system errors, and hard links to the input are not refused because replacing one leaves the input intact.
 - **Ctrl+C:** handled with the `ctrlc` package (accepted by the owner, 2026-12-24), because Rust's standard library cannot catch it. Without it, 4 of 40 stops left a temporary file. Version 3.4.7 is used on purpose: 3.5 needs extra tools to build with the GNU toolchain on Windows. Its helper packages are also under MIT or Apache 2.0.
+
+### D37 — Ready-made downloads
+- **Date:** 2026-12-25 · **Status:** accepted (owner, 2026-12-25); no release made yet
+- **Systems:** Windows (x64), Linux (x64) and macOS (Apple chip), which are the ones the tests run on. Others when someone asks.
+- **No extra files needed:** the Windows program includes the C runtime, and the Linux program includes its C library (musl), so it does not depend on one Linux version.
+- **Built only by GitHub,** from a version tag, as a draft that the owner publishes. A `SHA256SUMS` file is attached.
+- **Licences:** every download contains the licence texts of BitWeave, its packages, the Rust standard library and, on Linux, musl.
+- **Not signed:** Windows and macOS may warn about an unknown developer. Signing usually costs money.
+- **Later:** winget and `pip`.
