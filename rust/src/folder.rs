@@ -18,10 +18,17 @@ use crate::engine::{self, BlockInfo, Try};
 use crate::{Error, Result, bad, read_error, write_error};
 
 pub const VERSION: u8 = 3;
-/// Magic, version u8, flags u8, block size u32, stored length of the list u64, original length
-/// u32. After that a SHA-256 of these bytes and the list.
-const CHECKED_SIZE: usize = 22;
+/// Magic, version u8, flags u8, block size u32.
+const START_SIZE: usize = 10;
+/// Then stored length of the list u64, original length u32.
+const CHECKED_SIZE: usize = START_SIZE + 12;
+/// Then a SHA-256 of these bytes and the list.
 pub const HEADER_SIZE: usize = CHECKED_SIZE + 32;
+/// Flag: everything after the block size is at the end of the archive, so that it can be written
+/// from start to end. Encryption needs that.
+const TRAILER: u8 = 1;
+/// Flag: the archive holds one file, which is restored as a file and not as a folder.
+const SINGLE: u8 = 2;
 const COUNTS_SIZE: usize = 8; // blocks u32, entries u32
 const BLOCK_SIZE: usize = 37; // codec u8, stored length u32, SHA-256 of the original block
 const ENTRY_SIZE: usize = 19; // kind u8, size u64, date i64, length of the name u16; the name
@@ -128,13 +135,80 @@ impl<R: Read, F: FnMut(&Entry) -> io::Result<R>> Read for Joined<'_, R, F> {
 /// a file. The sizes in `entries` are ignored: what counts is what could be read. Returns the
 /// entries as they are in the archive. `on_block` is told about every finished block.
 pub fn compress_stream<R: Read>(
-    mut entries: Vec<Entry>,
+    entries: Vec<Entry>,
     open: impl FnMut(&Entry) -> io::Result<R>,
     mut output: impl Write + Seek,
     block_size: usize,
     codecs: Try,
-    mut on_block: impl FnMut(BlockInfo),
+    on_block: impl FnMut(BlockInfo),
 ) -> Result<Vec<Entry>> {
+    // the header is known only at the end: leave room for it until then
+    let start = output.stream_position().map_err(write_error)?;
+    output.write_all(&[0; HEADER_SIZE]).map_err(write_error)?;
+    let (entries, list, stored) =
+        write_content(entries, open, &mut output, block_size, codecs, on_block)?;
+    let mut head = head(0, block_size).to_vec();
+    head.extend(finish(&head, &list, stored));
+    output.seek(SeekFrom::Start(start)).map_err(write_error)?;
+    output.write_all(&head).map_err(write_error)?;
+    output.seek(SeekFrom::End(0)).map_err(write_error)?;
+    output.flush().map_err(write_error)?;
+    Ok(entries)
+}
+
+/// The same for an output that can only be written from start to end. With `single`, there must be
+/// exactly one entry, a file.
+pub fn compress_forward<R: Read>(
+    entries: Vec<Entry>,
+    single: bool,
+    open: impl FnMut(&Entry) -> io::Result<R>,
+    mut output: impl Write,
+    block_size: usize,
+    codecs: Try,
+    on_block: impl FnMut(BlockInfo),
+) -> Result<Vec<Entry>> {
+    if single && !is_single(&entries) {
+        return Err(Error::Argument("not a single file".into()));
+    }
+    let head = head(if single { TRAILER | SINGLE } else { TRAILER }, block_size);
+    output.write_all(&head).map_err(write_error)?;
+    let (entries, list, stored) =
+        write_content(entries, open, &mut output, block_size, codecs, on_block)?;
+    let trailer = finish(&head, &list, stored);
+    output.write_all(&trailer).map_err(write_error)?;
+    Ok(entries)
+}
+
+fn is_single(entries: &[Entry]) -> bool {
+    matches!(entries, [entry] if entry.kind != Kind::EmptyFolder)
+}
+
+fn head(flags: u8, block_size: usize) -> [u8; START_SIZE] {
+    let mut head = [0; START_SIZE];
+    head[..4].copy_from_slice(&MAGIC);
+    head[4] = VERSION;
+    head[5] = flags;
+    head[6..].copy_from_slice(&(block_size as u32).to_le_bytes());
+    head
+}
+
+/// What follows the head, there or at the end of the archive.
+fn finish(head: &[u8], list: &[u8], stored: u64) -> Vec<u8> {
+    let mut rest = stored.to_le_bytes().to_vec();
+    rest.extend((list.len() as u32).to_le_bytes());
+    rest.extend(checksum(&[head, &rest].concat(), list));
+    rest
+}
+
+/// Write the blocks and the list. Returns the entries, the list and its stored length.
+fn write_content<R: Read>(
+    mut entries: Vec<Entry>,
+    open: impl FnMut(&Entry) -> io::Result<R>,
+    mut output: impl Write,
+    block_size: usize,
+    codecs: Try,
+    mut on_block: impl FnMut(BlockInfo),
+) -> Result<(Vec<Entry>, Vec<u8>, u64)> {
     engine::check_block_size(block_size)?;
     if entries.len() > MAX_ENTRIES {
         return Err(Error::SizeLimit(format!(
@@ -150,9 +224,6 @@ pub fn compress_stream<R: Read>(
         previous = Some(&entry.name);
     }
 
-    // the header is known only at the end: leave room for it until then
-    let start = output.stream_position().map_err(write_error)?;
-    output.write_all(&[0; HEADER_SIZE]).map_err(write_error)?;
     let mut blocks = Vec::new();
     let mut total = 0;
     let input = Joined {
@@ -194,7 +265,7 @@ pub fn compress_stream<R: Read>(
             "the list of files exceeds the {MAX_LIST}-byte limit"
         )));
     }
-    let list_start = output.stream_position().map_err(write_error)?;
+    let mut stored = 0;
     let work = engine::compress_block;
     engine::compress_rounds(
         &list[..],
@@ -204,23 +275,12 @@ pub fn compress_stream<R: Read>(
         |_, results| {
             for (body, info) in results {
                 archive::write_block(&mut output, info.codec, &body).map_err(write_error)?;
+                stored += (archive::BLOCK_HEADER_SIZE + body.len()) as u64;
             }
             Ok(())
         },
     )?;
-    let stored = output.stream_position().map_err(write_error)? - list_start;
-
-    let mut head = Vec::from(MAGIC);
-    head.extend([VERSION, 0]);
-    head.extend((block_size as u32).to_le_bytes());
-    head.extend(stored.to_le_bytes());
-    head.extend((list.len() as u32).to_le_bytes());
-    head.extend(checksum(&head, &list));
-    output.seek(SeekFrom::Start(start)).map_err(write_error)?;
-    output.write_all(&head).map_err(write_error)?;
-    output.seek(SeekFrom::End(0)).map_err(write_error)?;
-    output.flush().map_err(write_error)?;
-    Ok(entries)
+    Ok((entries, list, stored))
 }
 
 fn checksum(head: &[u8], list: &[u8]) -> [u8; 32] {
@@ -258,6 +318,9 @@ pub struct Archive<R> {
     block_size: usize,
     blocks: Vec<Block>,
     pub entries: Vec<Entry>,
+    /// It holds one file, which should be restored as a file and not as a folder.
+    pub single: bool,
+    start: u64, // of the blocks
     total: u64,
 }
 
@@ -278,30 +341,37 @@ impl<R: Read + Seek> Archive<R> {
         let mut head = [0; HEADER_SIZE];
         input.rewind().map_err(read_error)?;
         read_exact(&mut input, &mut head)?;
-        let u32_at = |i: usize| u32::from_le_bytes(head[i..i + 4].try_into().unwrap()) as usize;
         let (version, flags) = (head[4], head[5]);
-        let block_size = u32_at(6);
-        let stored = u64::from_le_bytes(head[10..18].try_into().unwrap());
-        let original = u32_at(18);
         if head[..4] != MAGIC {
             return bad("not a BitWeave archive (bad magic)");
         }
         if version != VERSION {
             return bad(format!("unsupported version {version}"));
         }
-        if flags != 0 {
+        if flags & !(TRAILER | SINGLE) != 0 {
             return bad(format!("unknown flags {flags}"));
         }
+        let (mut start, mut end) = (HEADER_SIZE as u64, size);
+        if flags & TRAILER != 0 {
+            start = START_SIZE as u64;
+            end = size - (HEADER_SIZE - START_SIZE) as u64;
+            input.seek(SeekFrom::Start(end)).map_err(read_error)?;
+            read_exact(&mut input, &mut head[START_SIZE..])?;
+        }
+        let u32_at = |i: usize| u32::from_le_bytes(head[i..i + 4].try_into().unwrap()) as usize;
+        let block_size = u32_at(6);
+        let stored = u64::from_le_bytes(head[10..18].try_into().unwrap());
+        let original = u32_at(18);
         if !(MIN_BLOCK_SIZE..=MAX_BLOCK_SIZE).contains(&block_size) {
             return bad(format!("block size {block_size} out of range"));
         }
         if !(COUNTS_SIZE..=MAX_LIST).contains(&original) {
             return bad(format!("list length {original} out of range"));
         }
-        if stored > size - HEADER_SIZE as u64 {
+        if stored > end - start {
             return bad(format!("list of {stored} bytes exceeds the archive"));
         }
-        let end = size - stored;
+        end -= stored;
         input.seek(SeekFrom::Start(end)).map_err(read_error)?;
         let list = read_list(&mut input, stored, original).map_err(|e| match e {
             Error::Archive(m) => Error::Archive(format!("list: {m}")),
@@ -310,12 +380,18 @@ impl<R: Read + Seek> Archive<R> {
         if checksum(&head[..CHECKED_SIZE], &list) != head[CHECKED_SIZE..] {
             return bad("list: checksum does not match");
         }
-        let (blocks, entries, total) = parse_list(&list, block_size, end - HEADER_SIZE as u64)?;
+        let (blocks, entries, total) = parse_list(&list, block_size, end - start)?;
+        let single = flags & SINGLE != 0;
+        if single && !is_single(&entries) {
+            return bad("marked as a single file, but holds something else");
+        }
         Ok(Archive {
             input,
             block_size,
             blocks,
             entries,
+            single,
+            start,
             total,
         })
     }
@@ -371,7 +447,7 @@ impl<R: Read + Seek> Archive<R> {
             .iter()
             .map(|b| u64::from(b.body_len))
             .sum();
-        let body = SeekFrom::Start(HEADER_SIZE as u64 + before);
+        let body = SeekFrom::Start(self.start + before);
         self.input.seek(body).map_err(read_error)?;
         let mut blocks = self.blocks[first..=last].iter();
         let mut position = first as u64 * block_size;
@@ -623,6 +699,42 @@ mod tests {
         for i in 0..sizes.len() {
             let result = archive.restore_one(i, |_| Ok(()));
             assert_eq!(result.is_err(), (1..=2).contains(&i), "{i}");
+        }
+    }
+
+    #[test]
+    fn written_from_start_to_end() {
+        let forward = |entries: Vec<Entry>, single| {
+            let mut out = Vec::new(); // cannot seek
+            let open = |_: &Entry| Ok(&[5u8; 3000][..]);
+            compress_forward(entries, single, open, &mut out, 1024, Try::Default, |_| ())
+                .map(|entries| (out, entries))
+        };
+        let (a, b) = (entry("a", Kind::File), entry("b", Kind::EmptyFolder));
+        for (entries, single) in [
+            (vec![a.clone()], true),
+            (vec![a.clone()], false),
+            (vec![a.clone(), b.clone()], false),
+            (vec![], false),
+        ] {
+            let (data, written) = forward(entries, single).unwrap();
+            let mut archive = Archive::open(Cursor::new(&data), data.len() as u64).unwrap();
+            assert_eq!((&archive.entries, archive.single), (&written, single));
+            let mut restored: Vec<u8> = Vec::new();
+            let write = |_: usize, piece: &[u8]| {
+                restored.extend(piece);
+                Ok(())
+            };
+            archive.restore(write).unwrap();
+            assert!(restored == vec![5u8; restored.len()]);
+            assert_eq!(restored.is_empty(), written.is_empty());
+            for i in 0..data.len() {
+                let short = Archive::open(Cursor::new(&data[..i]), i as u64);
+                assert!(short.is_err(), "{i} bytes");
+            }
+        }
+        for wrong in [vec![], vec![b.clone()], vec![a, b]] {
+            assert!(matches!(forward(wrong, true), Err(Error::Argument(_))));
         }
     }
 

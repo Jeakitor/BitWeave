@@ -26,6 +26,7 @@ from test_v1_compat import SAMPLES                              # noqa: E402
 
 DEFAULT, ALL, DECOMPRESS = 4, 5, 6  # operations of examples/pipe.rs; 0..3 force one codec
 FILES = 10  # added to them for version 3
+FORWARD = 20  # the same, written from start to end as for encryption
 KINDS = {ArchiveError: b"A", SizeLimitError: b"S", ValueError: b"V"}
 
 
@@ -57,9 +58,12 @@ def python(operation, data, block_size=0):
         if operation == FILES + DECOMPRESS:
             return b"=", pack_files(folder.decompress(data))
         if operation >= FILES:
-            operation -= FILES
+            flags = 0
+            if operation >= FORWARD:
+                flags = folder.TRAILER | (folder.SINGLE if folder.is_single(data) else 0)
+            operation %= FILES
             force = operation if operation < DEFAULT else None
-            return b"=", folder.compress(data, block_size, force, operation == ALL)[0]
+            return b"=", folder.compress(data, block_size, force, operation == ALL, flags)[0]
         if operation == DECOMPRESS:
             return b"=", engine.decompress(data)
         force = operation if operation < DEFAULT else None
@@ -104,6 +108,8 @@ def damage(r, archive):
     for _ in range(r.choice((1, 1, 1, 2, 5))):
         # most damage near the start, where the header and the code tables are
         i = r.randrange(min(len(data), r.choice((53, 60, 400, len(data)))))
+        if r.randrange(3) == 0:  # or near the end, where version 3 has its list
+            i = len(data) - 1 - r.randrange(min(len(data), 100))
         kind = r.randrange(6)
         if kind < 3:
             data[i] ^= 1 << r.randrange(8)
@@ -153,7 +159,8 @@ def assert_safe(files):
 
 def forge(r, archive):
     """Change the list or the header, then correct the checksum, as an attacker would."""
-    block_size, listing, end = folder.read_list(archive)
+    block_size, listing, blocks_start, end = folder.read_list(archive)
+    flags = archive[5] if r.randrange(4) else r.randrange(5)
     changed = bytearray(listing)
     counts = struct.calcsize(folder.COUNTS_FORMAT)
     first_entry = counts + struct.unpack_from("<I", listing)[0] * struct.calcsize(folder.BLOCK_FORMAT)
@@ -177,11 +184,11 @@ def forge(r, archive):
             changed += r.randbytes(r.choice((1, 20)))
         elif r.randrange(4) == 0:
             block_size = r.choice((1023, 1024, 4096, 1 << 20, (1 << 20) + 1))
-    bodies = archive[folder.HEADER_SIZE:end]
+    bodies = archive[blocks_start:end]
     if r.randrange(8) == 0:
         bodies = bodies[:-1] if r.randrange(2) else bodies + b"x"
     changed = bytes(changed)
-    return folder.seal(block_size, bodies, changed, folder.join_blocks([(0, changed)]))
+    return folder.seal(block_size, bodies, changed, folder.join_blocks([(0, changed)]), flags)
 
 
 def main():
@@ -217,12 +224,13 @@ def main():
         if trips % 2:
             data, files = random_data(r), 0
         else:
-            data, files = random_files(r), FILES
+            data, files = random_files(r), r.choice((FILES, FORWARD))
         trips += 1
         status, archive = check(rust, files + operation, data, block_size)
         if status == b"V":  # names that are not allowed
             messages.add("".join(c for c in archive.decode() if not c.isdigit()))
             continue
+        files = min(files, FILES)  # reading makes no difference
         status, restored = check(rust, files + DECOMPRESS, archive)
         assert status == b"="
         if files:

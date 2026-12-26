@@ -360,7 +360,7 @@ def forged(*names):
     return F.seal(1024, b"", listing, F.join_blocks([(0, listing)]))
 
 
-class TestFolders(CliCase):
+class FolderCase(CliCase):
     def make(self, contents, base="in"):
         """Create files, and folders where the content is None."""
         os.mkdir(self.path(base))
@@ -389,6 +389,8 @@ class TestFolders(CliCase):
         self.assertEqual(tree(self.dir), before)
         return err
 
+
+class TestFolders(FolderCase):
     CONTENTS = {"a.txt": TEXT, "sub/b.bin": bytes(range(256)) * 20, "sub/deep/er/c": b"",
                 "sub-2/\u00fc \u6587.txt": b"x", "empty": None, "sub/also empty": None}
 
@@ -617,6 +619,22 @@ class TestFolders(CliCase):
         self.fails(1, "holds a single file", "decompress", single, new, "--only", "a/b")
         self.fails(3, "bad archive", "decompress", old, new, "--only", "a/b")
 
+    def test_decrypted_archives(self):
+        # what the age program makes of an encrypted archive of a single file
+        entry = F.Entry("name.txt", F.FILE, 10**18, TEXT)
+        arc = self.write("arc", F.compress([entry], flags=F.TRAILER | F.SINGLE)[0])
+        out = self.path("out")
+        for argv in ((), ("--only", "name.txt", "--overwrite")):
+            self.assertEqual(self.run_cli("decompress", arc, out, *argv)[0], 0)
+            self.assertEqual(self.read("out"), TEXT)
+            self.assertEqual(os.stat(out).st_mtime_ns, 10**18)
+        self.fails(1, "output already exists", "decompress", arc, out)
+        self.assertIn("name.txt", self.run_cli("inspect", arc)[1])
+        several = [entry, F.Entry("other", F.FILE, 0, b"x")]
+        self.write("arc", F.compress(several, flags=F.TRAILER)[0])
+        self.assertEqual(self.run_cli("decompress", arc, self.path("folder"))[0], 0)
+        self.assertEqual(self.read("folder/other"), b"x")
+
     def test_only_uses_the_output_name(self):
         """So a name that is dangerous or impossible here does no harm."""
         for name in ("..\\evil", "NUL", "C:\\evil", "a:b"):
@@ -718,6 +736,185 @@ class TestFolders(CliCase):
             f.truncate(A.MAX_ORIGINAL)
         code, _, err = self.run_cli("compress", src, self.path("arc"))
         self.assertEqual((code, os.listdir(self.dir)), (4, ["in"]), err)
+
+
+PASSWORD = "correct horse \u00fc \u6587"
+
+
+class TestEncryption(FolderCase):
+    """Only the Rust version can encrypt. Its archives are compared with an independent age reader
+    in rust/tests/age_check.py."""
+
+    CONTENTS = {"a.txt": TEXT, "sub/b.bin": bytes(range(256)) * 600, "sub/empty": None}
+
+    def setUp(self):
+        super().setUp()
+        if not PROGRAM:
+            self.skipTest("the Python version has no encryption")
+        self.pw = self.write("pw", PASSWORD.encode() + b"\n")
+
+    def encrypt(self, src, arc="arc.bwv"):
+        code, out, err = self.run_cli("compress", src, self.path(arc), "--encrypt",
+                                      "--password-file", self.pw)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn(", restore checked, encrypted", out)
+        return self.path(arc)
+
+    def decrypt(self, arc, out, *argv, pw=None):
+        return self.run_cli("decompress", arc, self.path(out), "--password-file", pw or self.pw, *argv)
+
+    def test_round_trip(self):
+        src = self.make(self.CONTENTS)
+        arc = self.encrypt(src)
+        self.assertEqual(self.decrypt(arc, "out")[0], 0)
+        self.assertEqual(tree(self.path("out")), tree(src))
+        code, out, _ = self.decrypt(arc, "one", "--only", "a.txt")
+        self.assertEqual((code, out), (0, "2700 bytes restored, checksums match\n"))
+        self.assertEqual(self.read("one"), TEXT)
+        code, out, _ = self.run_cli("inspect", arc, "--password-file", self.pw)
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"(?s)encrypted   yes\n.*2 files and 1 empty folder.*sub/b\.bin")
+        for hidden in (b"a.txt", b"b.bin", b"BWV", TEXT[:20]):
+            self.assertNotIn(hidden, self.read("arc.bwv"))
+
+    def test_single_file(self):
+        for data in (b"", b"x", TEXT * 100):
+            src = self.write("in.txt", data)
+            os.utime(src, ns=(10**18, 10**18))
+            arc = self.encrypt(src)
+            code, out, err = self.decrypt(arc, "out")
+            self.assertEqual((code, out), (0, f"{len(data)} bytes restored, checksums match\n"), err)
+            self.assertEqual(self.read("out"), data)
+            self.assertEqual(os.stat(self.path("out")).st_mtime_ns, 10**18)
+            self.fails(1, "output already exists", "decompress", arc, self.path("out"),
+                       "--password-file", self.pw)
+            for name in (arc, self.path("out")):
+                os.remove(name)
+
+    def test_password_file(self):
+        arc = self.encrypt(self.write("in", TEXT))
+        for text in (PASSWORD, PASSWORD + "\r\n", "\ufeff" + PASSWORD):  # the same password
+            pw = self.write("pw2", text.encode())
+            self.assertEqual(self.decrypt(arc, "out", "--overwrite", pw=pw)[0], 0, text)
+        for text, code, message in (
+                (PASSWORD.encode() + b" ", 3, "wrong password, or the archive is damaged"),
+                (b"wrong", 3, "wrong password"), (b"", 3, "wrong password"),
+                (b"a\nb", 1, "more than one line"), (b"\xff\xfea\0", 1, "not UTF-8")):
+            self.write("pw2", text)
+            self.fails(code, message, "decompress", arc, self.path("new"), "--password-file",
+                       self.path("pw2"))
+        self.write("pw2", b"\n")
+        self.fails(1, "the password is empty", "compress", arc, self.path("new"), "--encrypt",
+                   "--password-file", self.path("pw2"))
+        self.write("pw2", b"short")
+        code, _, err = self.run_cli("compress", self.path("in"), self.path("new"), "--encrypt",
+                                    "--password-file", self.path("pw2"))
+        self.assertEqual(code, 0)
+        self.assertIn("warning: passwords below 12 characters", err)
+
+    def test_the_password_file_is_never_replaced(self):
+        arc = self.encrypt(self.write("in", TEXT))
+        end = ("--password-file", self.pw, "--overwrite")
+        message = "the output would replace the password file"
+        self.fails(1, message, "compress", self.path("in"), self.pw, "--encrypt", *end)
+        self.fails(1, message, "decompress", arc, self.pw, *end)
+
+    @unittest.skipUnless(os.name == "nt", "other systems can remove an open file")
+    def test_decrypted_data_left_behind_is_reported(self):
+        arc = self.encrypt(self.write("in", random.Random(3).randbytes(30 << 20)))
+        data = bytearray(self.read("arc.bwv"))
+        data[-100_000] ^= 1
+        self.write("arc.bwv", data)
+        p = subprocess.Popen([PROGRAM, "decompress", arc, self.path("out"), "--password-file", self.pw],
+                             stderr=subprocess.PIPE, encoding="utf-8")
+        tmp = self.path(f"out.{p.pid}.tmp")
+        while p.poll() is None:
+            if os.path.exists(tmp):
+                with open(tmp, "rb"):  # as a virus scanner might
+                    err = p.communicate(timeout=60)[1]
+        self.assertEqual(p.returncode, 3, err)
+        self.assertIn(f"could not remove {tmp}", err)
+
+    def test_a_password_for_a_plain_archive(self):
+        # someone may have replaced the encrypted archive
+        self.run_cli("compress", self.write("in", TEXT), self.path("arc"))
+        message = "a password was given, but the archive is not encrypted"
+        self.fails(1, message, "decompress", self.path("arc"), self.path("out"),
+                   "--password-file", self.pw)
+        self.fails(1, message, "inspect", self.path("arc"), "--password-file", self.pw)
+
+    def test_damage_leaves_nothing_behind(self):
+        arc = self.encrypt(self.make(self.CONTENTS))
+        good = self.read("arc.bwv")
+        header = good.index(b"\n---") + 48
+        for i in (0, 30, 70, header - 5, header + 3, header + 20, len(good) // 2, len(good) - 1):
+            self.write("arc.bwv", good[:i] + bytes([good[i] ^ 1]) + good[i + 1:])
+            code, _, err = self.decrypt(arc, "out")
+            self.assertIn(code, (3, 4) if i else (1,), err)  # without its first byte, a plain file
+            self.assertFalse(os.path.exists(self.path("out")), i)
+        for damaged in (good[:-1], good[:header], good[:header + 40], good + b"x"):
+            self.write("arc.bwv", damaged)
+            self.fails(3, "", "decompress", arc, self.path("out"), "--password-file", self.pw)
+
+    def test_overwriting(self):
+        src = self.make(self.CONTENTS)
+        argv = ("--encrypt", "--password-file", self.pw, "--overwrite")
+        other = self.write("other.age", b"age-encryption.org/v1\n-> X25519 ...")
+        self.fails(1, "only a BitWeave archive can be replaced", "compress", src, other, *argv)
+        arc = self.encrypt(src)
+        before = self.read("arc.bwv")
+        self.assertEqual(self.run_cli("compress", src, arc, *argv)[0], 0)
+        self.assertNotEqual(self.read("arc.bwv")[-9:], before[-9:])  # new keys every time
+
+    @unittest.skipIf(os.name == "nt", "needs a Unix terminal")
+    def test_prompt(self):
+        import pty
+
+        def talk(answers, *argv):
+            pid, terminal = pty.fork()
+            if pid == 0:
+                os.execv(PROGRAM, [PROGRAM, *argv])
+            shown = b""
+            try:
+                for prompt, answer in answers:
+                    while not shown.endswith(prompt):
+                        shown += os.read(terminal, 1000)
+                    time.sleep(0.2)  # the program hides what is typed just after the prompt
+                    os.write(terminal, answer)
+                while True:
+                    shown += os.read(terminal, 1000)
+            except OSError:  # the program has ended
+                pass
+            code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+            os.close(terminal)
+            return code, shown
+
+        src, arc = self.write("in", TEXT), self.path("arc")
+        word = PASSWORD.encode() + b"\n"
+        new = (b"New password: ", word)
+        compress = ("compress", src, arc, "--encrypt")
+        code, shown = talk([new, (b"Repeat it: ", b"other\n")], *compress)
+        self.assertEqual(code, 1, shown)
+        self.assertIn(b"the two passwords are different", shown)
+        self.assertEqual(talk([(b"New password: ", b"\x03")], *compress)[0], 130)  # Ctrl+C
+        self.assertEqual(sorted(os.listdir(self.dir)), ["in", "pw"])
+        code, shown = talk([new, (b"Repeat it: ", word)], *compress)
+        self.assertEqual(code, 0, shown)
+        self.assertNotIn(b"horse", shown)
+        code, shown = talk([(b"Password: ", word)], "decompress", arc, self.path("out"))
+        self.assertEqual((code, self.read("out")), (0, TEXT), shown)
+
+
+class TestEncryptedInPython(CliCase):
+    @python_only
+    def test_says_that_it_cannot(self):
+        arc = self.write("arc", b"age-encryption.org/v1\n-> scrypt ...")
+        for argv in (("inspect", arc), ("decompress", arc, self.path("out")),
+                     ("decompress", arc, self.path("out"), "--only", "x")):
+            code, out, err = self.run_cli(*argv)
+            self.assertEqual((code, out), (1, ""))
+            self.assertIn("encrypted, which only the Rust version", err)
+        self.assertEqual(os.listdir(self.dir), ["arc"])
 
 
 if __name__ == "__main__":

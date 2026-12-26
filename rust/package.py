@@ -48,7 +48,7 @@ def licence_texts(packages):
                  if f.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE"))]
         # nearly all offer a choice of MIT or Apache 2.0; MIT is used here
         files = [f for f in files if "MIT" in f.name.upper()] or files
-        if not files or "MIT" not in p["license"]:
+        if not files or not ("MIT" in p["license"] or p["license"] == "Apache-2.0"):
             sys.exit(f"check the licence of {p['name']} {p['version']} by hand: {p['license']}")
         for f in files:
             parts.append(f"\n{'=' * 70}\n{p['name']} {p['version']} ({p['license']})\n"

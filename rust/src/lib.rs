@@ -8,10 +8,12 @@ mod huffman;
 mod lz77;
 mod lzw;
 
+pub mod age;
 pub mod archive;
 pub mod engine;
 pub mod files;
 pub mod folder;
+pub mod tasks;
 
 use std::fmt;
 
@@ -19,6 +21,8 @@ use std::fmt;
 pub enum Error {
     /// The archive is truncated, malformed or fails verification.
     Archive(String),
+    /// The password is wrong. A damaged archive can look the same.
+    Password,
     /// The input or the declared original size is over the supported limit.
     SizeLimit(String),
     /// The caller asked for something impossible, such as a wrong block size.
@@ -37,6 +41,7 @@ impl fmt::Display for Error {
             | Error::Argument(m)
             | Error::Read(m)
             | Error::Write(m) => f.write_str(m),
+            Error::Password => f.write_str("wrong password, or the archive is damaged"),
         }
     }
 }
@@ -50,8 +55,10 @@ fn bad<T>(message: impl Into<String>) -> Result<T> {
     Err(Error::Archive(message.into()))
 }
 
+/// Reading from a `Decryptor` can also fail with an error of our own.
 fn read_error(e: std::io::Error) -> Error {
-    Error::Read(e.to_string())
+    e.downcast()
+        .unwrap_or_else(|e: std::io::Error| Error::Read(e.to_string()))
 }
 
 fn write_error(e: std::io::Error) -> Error {

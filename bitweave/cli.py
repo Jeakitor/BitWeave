@@ -186,12 +186,19 @@ def cmd_decompress(args):
     if args.only is not None:
         return decompress_one(args)
     if archive_version(args.archive) == folder.VERSION:
+        archive = read_folder_archive(args.archive)
+        if archive[5:6] and archive[5] & folder.SINGLE:
+            check_output(args.output, args.overwrite, [args.archive])
+            (entry,) = folder.decompress(archive)
+            write_output(args.output, entry.data, entry)
+            print(f"{len(entry.data)} bytes restored, checksums match")
+            return
         output = str(Path(args.output))  # without a "/" at the end
         check_output_folder(output)
         if os.path.lexists(output):
             raise FileExistsError("the archive holds a folder, which needs a new name, but this "
                                   f"exists: {output}")
-        entries = folder.decompress(read_folder_archive(args.archive))
+        entries = folder.decompress(archive)
         files.check_names(entries)
         write_folder(output, entries)
         size = sum(len(e.data) for e in entries)
@@ -217,10 +224,9 @@ def decompress_one(args):
 
 
 def inspect_folder(archive):
-    block_size, listing, end = folder.read_list(archive)
-    blocks, entries = folder.parse_list(listing, block_size, end - folder.HEADER_SIZE)
+    h, blocks, entries = folder.read_layout(archive)
     print(f"version     {folder.VERSION}")
-    print(f"block size  {block_size}")
+    print(f"block size  {h.block_size}")
     print(f"blocks      {len(blocks)}")
     print(f"content     {count([e for e, _ in entries])}")
     print(f"size        {size_summary(sum(size for _, size in entries), len(archive))}")

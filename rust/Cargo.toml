@@ -1,6 +1,6 @@
 [package]
 name = "bitweave"
-version = "0.4.0"
+version = "0.5.0-dev"
 edition = "2024"
 description = "Lossless block compressor with its own LZ77, Huffman and LZW codecs and archive format"
 license = "Apache-2.0"
@@ -14,5 +14,15 @@ unsafe_code = "forbid"
 codegen-units = 1
 
 [dependencies]
+base64ct = { version = "1.8", features = ["alloc"] }
+chacha20poly1305 = "0.11"
 ctrlc = "~3.4.7" # 3.5 needs extra tools to build with the GNU toolchain on Windows
+getrandom = "0.4"
+hkdf = "0.13"
+hmac = "0.13"
+rpassword = "7.5.5"
+scrypt = { version = "0.12", default-features = false }
 sha2 = "0.11.3"
+
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1.11" # console modes without unsafe code of our own

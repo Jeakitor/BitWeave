@@ -82,6 +82,26 @@ impl Folders {
         Self::list(inputs, skip_links).map_err(Error::Read)
     }
 
+    /// One file, stored under its own name.
+    pub fn single(path: &Path) -> Result<Folders> {
+        let read = || {
+            let info = fs::metadata(path).map_err(|e| failed(path, e))?;
+            let name = path.file_name().unwrap_or_default();
+            let name = own_name(name, path)?;
+            let kind = if is_executable(&info) {
+                Kind::Executable
+            } else {
+                Kind::File
+            };
+            Ok(Folders {
+                inputs: vec![(name.clone(), path.to_owned())],
+                entries: vec![entry(name, kind, &info, path)?],
+                skipped: 0,
+            })
+        };
+        read().map_err(Error::Read)
+    }
+
     fn list(paths: &[PathBuf], skip_links: bool) -> std::result::Result<Folders, String> {
         let same = |a: &str, b: &str| {
             a == b || cfg!(windows) && a.to_lowercase() == b.to_lowercase() // as on the disk
@@ -157,7 +177,7 @@ impl Folders {
         |entry| {
             let (first, rest) = entry.name.split_once('/').unwrap_or((&entry.name, ""));
             let path = match &self.inputs[..] {
-                [(_, folder)] => folder.join(&entry.name),
+                [(name, folder)] if name.is_empty() => folder.join(&entry.name),
                 inputs => {
                     let input = inputs.iter().find(|(name, _)| name == first);
                     let (_, input) = input.expect("every entry comes from an input");
@@ -218,7 +238,11 @@ fn entry(
         name,
         kind,
         modified,
-        size: 0,
+        size: if kind == Kind::EmptyFolder {
+            0
+        } else {
+            info.len()
+        }, // so far
     })
 }
 

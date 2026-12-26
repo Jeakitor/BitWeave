@@ -123,11 +123,32 @@ class TestDamage(unittest.TestCase):
         with self.assertRaises(ArchiveError):
             F.decompress(archive + b"\0")
 
-    def test_flags_are_kept_for_later(self):
+    def test_other_flags_are_kept_for_later(self):
         archive = bytearray(F.compress(FILES)[0])
-        archive[5] = 1
-        with self.assertRaisesRegex(ArchiveError, "unknown flags 1"):
+        archive[5] = 4
+        with self.assertRaisesRegex(ArchiveError, "unknown flags 4"):
             F.decompress(bytes(archive))
+
+    def test_flags_for_encryption(self):
+        file, folder = F.Entry("a", F.FILE, 5, b"abc" * 999), F.Entry("b", F.EMPTY_FOLDER, 0)
+        for flags in range(4):
+            entries = [file] if flags & F.SINGLE else [file, folder]
+            archive = F.compress(entries, 1024, flags=flags)[0]
+            self.assertEqual(archive[5], flags)
+            self.assertEqual(F.decompress(archive), entries)
+            self.assertEqual(F.decompress_one(archive, "a"), file)
+            for i in range(len(archive)):
+                changed = archive[:i] + bytes([archive[i] ^ 1]) + archive[i + 1:]
+                for damaged in (archive[:i], changed):
+                    with self.assertRaises(ArchiveError):
+                        F.decompress(damaged)
+        for wrong in ([], [folder], [file, folder]):
+            with self.assertRaisesRegex(ValueError, "not a single file"):
+                F.compress(wrong, flags=F.SINGLE)
+            block_size, listing, start, end = F.read_list(archive := F.compress(wrong)[0])
+            marked = F.seal(block_size, archive[start:end], listing, archive[end:], F.SINGLE)
+            with self.assertRaisesRegex(ArchiveError, "marked as a single file"):
+                F.decompress(marked)
 
     def test_forged_lists(self):
         a = (b"a", F.FILE, 3)

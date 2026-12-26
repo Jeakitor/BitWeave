@@ -1,6 +1,6 @@
 # BitWeave archive format, version 3
 
-Status: **final** with the release of version 0.4.0; until then it may still change. Accepted in D39 and implemented in `bitweave/folder.py` and `rust/src/folder.rs`. Later versions of BitWeave must keep reading it.
+Status: **final** since the release of version 0.4.0. Accepted in D39 and implemented in `bitweave/folder.py` and `rust/src/folder.rs`. Later versions of BitWeave must keep reading it. The two flags come with version 0.5.0 and may still change until its release; version 0.4.0 refuses archives that use them.
 
 Version 3 holds folders and several files. Archives of a single file stay [version 2](bitweave-v2.md). The reasons are in the [proposal](format-v3-proposal.md).
 
@@ -20,11 +20,20 @@ The contents of all files are joined in the order of the list and cut into block
 |---|---|---|
 | 0 | 4 | `BWV\0` |
 | 4 | 1 | version, 3 |
-| 5 | 1 | flags, 0. A reader refuses anything else |
+| 5 | 1 | flags, see below. A reader refuses unknown ones |
 | 6 | 4 | block size, 1024 to 1,048,576 |
 | 10 | 8 | stored length of the list |
 | 18 | 4 | original length of the list, 8 to 268,435,456 |
 | 22 | 32 | SHA-256 of bytes 0 to 21 followed by the original list |
+
+### Flags
+
+| Bit | Meaning |
+|---|---|
+| 1 | **Written from start to end.** The header has only its first 10 bytes. Its other 44 bytes (from "stored length of the list" on) are at the end of the archive, after the list. The SHA-256 covers the same bytes in the same order as above |
+| 2 | **Single file.** There is exactly one entry, a file, which is restored as a file and not as a folder |
+
+BitWeave sets them only in [encrypted archives](encryption.md): encryption cannot go back to the start to fill in a header. All other archives have the flags 0 and are the same as in version 0.4.0.
 
 ### List
 
@@ -70,7 +79,7 @@ Both versions check in this order and give the same messages:
 2. The stored list: block records, then decoding.
 3. The checksum of header and list.
 4. The two counts, then every entry, then every block record.
-5. The lengths of all blocks against the size of the archive.
+5. The lengths of all blocks against the size of the archive. With flag 2, that there is exactly one file.
 6. While restoring: each block is decoded and compared with its checksum.
 
 Restoring starts only after step 5. A block's checksum is compared before its data is handed out.

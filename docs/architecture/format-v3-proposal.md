@@ -155,7 +155,7 @@ bitweave inspect    ARCHIVE                also lists the files
 
 ## Encryption later
 
-Not part of this step, and no promise about it yet. The format leaves room like this:
+Not part of this step, and no promise about it yet. (Decided differently later: see [encryption.md](encryption.md).) The format leaves room like this:
 
 - One flag means "encrypted". Older programs then refuse the archive instead of misreading it. The data for the password check follows the header.
 - Blocks and list are encrypted separately, so names, dates and checksums are hidden and single files can still be taken out.

@@ -1,31 +1,31 @@
-//! The `bitweave` command: compress, decompress, inspect. Same behaviour as bitweave/cli.py.
-//!
-//! A single file becomes a format version 2 archive, folders and several files version 3.
+//! The `bitweave` command: compress, decompress, inspect. Same behaviour as bitweave/cli.py, which
+//! has no encryption.
 //!
 //! Exit codes: 0 success, 1 file or system error, 2 bad arguments, 3 malformed or damaged
-//! archive, 4 size limit exceeded, 5 a new archive failed its check (a bug in BitWeave),
-//! 130 stopped with Ctrl+C.
+//! archive or wrong password, 4 size limit exceeded, 5 a new archive failed its check (a bug in
+//! BitWeave), 130 stopped with Ctrl+C.
 
 use std::ffi::OsString;
-use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Read, Seek, Write};
+use std::fs;
+use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use bitweave::archive::{Codec, MAGIC, MAX_BLOCK_SIZE, MIN_BLOCK_SIZE, Reader};
-use bitweave::engine::{self, BlockInfo, DEFAULT_BLOCK_SIZE, Try};
-use bitweave::files::{self, Folders};
-use bitweave::folder::{self, Archive, Entry, Kind};
+use bitweave::archive::{Codec, MAX_BLOCK_SIZE, MIN_BLOCK_SIZE, Reader};
+use bitweave::engine::{BlockInfo, DEFAULT_BLOCK_SIZE, Try};
+use bitweave::files;
+use bitweave::folder::{Entry, Kind};
+use bitweave::tasks::{
+    self, CompressOptions, Content, DecompressOptions, Failure, Job, SHORT_PASSWORD, at, name_files,
+};
 
 const HELP: &str = "\
 Lossless block compressor.
 
 usage:
-  bitweave compress INPUT... OUTPUT [--block-size BYTES] [--report] [--all-codecs]
-                    [--skip-links] [--overwrite]
+  bitweave compress INPUT... OUTPUT [--encrypt] [--block-size BYTES] [--report]
+                    [--all-codecs] [--skip-links] [--overwrite]
   bitweave decompress ARCHIVE OUTPUT [--only NAME] [--overwrite]
   bitweave inspect ARCHIVE
   bitweave --version
@@ -34,34 +34,23 @@ compress      compress files or folders into a .bwv archive, which is named last
 decompress    restore the original file or folder from an archive
 inspect       show an archive's header and its blocks or files
 
+--encrypt     protect the archive with a password, for which you are asked
+--password-file FILE
+              read the password from the first line of this file instead of asking;
+              for all three commands
 --block-size  1024 to 1048576 bytes, default 262144
 --report      show the size of each codec tried, per block
 --all-codecs  also try Huffman and LZW alone: slower, rarely smaller
 --skip-links  leave out links inside folders instead of stopping
 --only        take out one file of a folder, named as inspect shows it
 --overwrite   replace an existing output file
+
+A forgotten password cannot be recovered. BitWeave's encryption is new and has not been
+reviewed by independent experts.
 ";
 
-enum Failure {
-    File(String),
-    Usage(String),
-    Core(bitweave::Error),
-    /// A new archive does not restore its input.
-    Check,
-    /// Ctrl+C.
-    Stopped,
-}
-
-impl From<bitweave::Error> for Failure {
-    fn from(e: bitweave::Error) -> Self {
-        Failure::Core(e)
-    }
-}
-
-/// Turns a system error into a failure that names the file.
-fn at(path: &Path) -> impl Fn(io::Error) -> Failure {
-    move |e| Failure::File(format!("{}: {e}", path.display()))
-}
+/// Watched by the Ctrl+C handler.
+static JOB: Job = Job::new();
 
 // ---------- arguments ----------
 
@@ -71,6 +60,8 @@ struct Options {
     report: bool,
     all_codecs: bool,
     skip_links: bool,
+    encrypt: bool,
+    password_file: Option<PathBuf>,
     only: Option<String>,
     overwrite: bool,
 }
@@ -81,7 +72,7 @@ enum Command {
     Version,
     Compress(Vec<PathBuf>, PathBuf, Options),
     Decompress(PathBuf, PathBuf, Options),
-    Inspect(PathBuf),
+    Inspect(PathBuf, Options),
 }
 
 fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
@@ -95,10 +86,12 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
             "--report",
             "--all-codecs",
             "--skip-links",
+            "--encrypt",
+            "--password-file",
             "--overwrite",
         ],
-        Some("decompress") => &["--only", "--overwrite"],
-        Some("inspect") => &[],
+        Some("decompress") => &["--only", "--password-file", "--overwrite"],
+        Some("inspect") => &["--password-file"],
         _ => return Err(format!("unknown command: {}", command.display())),
     };
     let mut options = Options {
@@ -106,6 +99,8 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
         report: false,
         all_codecs: false,
         skip_links: false,
+        encrypt: false,
+        password_file: None,
         only: None,
         overwrite: false,
     };
@@ -143,12 +138,20 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
                     .ok_or("--only needs a name")?;
                 options.only = Some(value);
             }
+            "--password-file" => {
+                let value = value.map(OsString::from).or_else(|| args.next());
+                options.password_file = Some(value.ok_or("--password-file needs a file")?.into());
+            }
             _ if value.is_some() => return Err(format!("{name} takes no value")),
             "--report" => options.report = true,
             "--all-codecs" => options.all_codecs = true,
             "--skip-links" => options.skip_links = true,
+            "--encrypt" => options.encrypt = true,
             _ => options.overwrite = true,
         }
+    }
+    if command == "compress" && options.password_file.is_some() && !options.encrypt {
+        return Err("--password-file needs --encrypt".into());
     }
     if command == "compress" && paths.len() > 1 {
         let output = paths.pop().expect("there are at least two");
@@ -157,184 +160,124 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
     let mut paths = paths.into_iter();
     match (command.to_str(), paths.next(), paths.next(), paths.next()) {
         (Some("decompress"), Some(a), Some(b), None) => Ok(Command::Decompress(a, b, options)),
-        (Some("inspect"), Some(a), None, _) => Ok(Command::Inspect(a)),
+        (Some("inspect"), Some(a), None, _) => Ok(Command::Inspect(a, options)),
         _ => Err(format!("wrong number of files for {}", command.display())),
     }
 }
 
-// ---------- files ----------
+// ---------- passwords ----------
 
-/// The folder that `path` is in. Fails if it does not exist.
-fn output_folder(path: &Path) -> Result<&Path, Failure> {
-    let folder = match path.parent() {
-        Some(folder) if folder != Path::new("") => folder,
-        _ => Path::new("."),
-    };
-    if !folder.is_dir() {
-        let folder = folder.display();
-        return Err(Failure::File(format!(
-            "output folder does not exist: {folder}"
-        )));
+/// While a password is typed, the console shows nothing. On Windows, the Ctrl+C handler ends the
+/// program without returning from the prompt, so it has to put the console back.
+#[cfg(windows)]
+mod console {
+    use std::fs::File;
+    use std::sync::Mutex;
+    use winapi_util::console::{mode, set_mode};
+
+    static BEFORE: Mutex<Option<(File, u32)>> = Mutex::new(None);
+
+    pub fn save() {
+        let console = File::options().read(true).write(true).open("CONIN$");
+        *BEFORE.lock().unwrap() = console.ok().and_then(|c| mode(&c).ok().map(|m| (c, m)));
     }
-    Ok(folder)
+
+    pub fn restore() {
+        if let Some((console, before)) = BEFORE.lock().unwrap().take() {
+            let _ = set_mode(&console, before);
+        }
+    }
 }
 
-/// Fail before the slow work. shortcut: a file created after this check is still replaced.
-fn check_output(path: &Path, overwrite: bool, sources: &[PathBuf]) -> Result<(), Failure> {
-    let refuse = |reason: &str| Err(Failure::File(format!("{reason}: {}", path.display())));
-    output_folder(path)?;
-    if !path.exists() {
-        return Ok(());
+/// Elsewhere, Ctrl+C returns from the prompt, which puts the terminal back.
+#[cfg(not(windows))]
+mod console {
+    pub fn save() {}
+    pub fn restore() {}
+}
+
+fn ask(prompt: &str) -> Result<String, Failure> {
+    console::save();
+    let answer = rpassword::prompt_password(prompt);
+    console::restore();
+    answer.map_err(|e| match e.kind() {
+        io::ErrorKind::Interrupted => {
+            // Ctrl+C: its handler ends the program at any moment, with its own message
+            std::thread::sleep(Duration::from_secs(1));
+            Failure::Stopped
+        }
+        _ => Failure::File(format!(
+            "cannot ask for the password (use --password-file): {e}"
+        )),
+    })
+}
+
+/// The first line of the file, which must be the only one.
+fn read_password(path: &Path) -> Result<String, Failure> {
+    let refuse = |reason: &str| Failure::File(format!("{}: {reason}", path.display()));
+    let text = String::from_utf8(fs::read(path).map_err(at(path))?)
+        .map_err(|_| refuse("the password file is not UTF-8 text"))?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text); // some Windows editors add it
+    let line = text.strip_suffix('\n').unwrap_or(text);
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    if line.contains(['\n', '\r']) {
+        return Err(refuse("the password file has more than one line"));
     }
-    if !path.is_file() {
-        return refuse("output is not a regular file");
-    }
-    // A hard link to the input is not noticed here, but it is harmless: the output replaces the
-    // name, and the input keeps its data.
-    if let Ok(output) = path.canonicalize()
-        && sources
-            .iter()
-            .any(|source| source.canonicalize().is_ok_and(|source| source == output))
+    Ok(line.to_owned())
+}
+
+/// Replacing the only copy of the password would make the archive useless.
+fn keep_password_file(output: &Path, options: &Options) -> Result<(), Failure> {
+    if let Some(file) = &options.password_file
+        && let (Ok(file), Ok(output)) = (file.canonicalize(), output.canonicalize())
+        && file == output
     {
-        return refuse("input and output are the same file");
-    }
-    if !overwrite {
-        return refuse("output already exists (use --overwrite to replace it)");
+        return Err(Failure::File(format!(
+            "the output would replace the password file: {}",
+            output.display()
+        )));
     }
     Ok(())
 }
 
-/// The file and its size.
-fn open(path: &Path) -> Result<(File, u64), Failure> {
-    let file = File::open(path).map_err(at(path))?;
-    let size = file.metadata().map_err(at(path))?.len();
-    Ok((file, size))
-}
-
-/// Adds the right file name to reading and writing errors.
-fn name_files(input: &Path, output: &Path) -> impl Fn(bitweave::Error) -> Failure {
-    let (input, output) = (input.to_owned(), output.to_owned());
-    move |e| match e {
-        bitweave::Error::Read(m) => Failure::File(format!("{}: {m}", input.display())),
-        bitweave::Error::Write(m) => Failure::File(format!("{}: {m}", output.display())),
-        e => Failure::Core(e),
+/// The password for a new archive.
+fn new_password(options: &Options) -> Result<Option<String>, Failure> {
+    if !options.encrypt {
+        return Ok(None);
     }
-}
-
-/// Whether this is an archive that holds a folder. None if it is no BitWeave archive.
-fn holds_folder(file: &mut File) -> io::Result<Option<bool>> {
-    let mut head = Vec::new();
-    file.rewind()?;
-    file.take(5).read_to_end(&mut head)?;
-    file.rewind()?;
-    Ok(match head.split_last_chunk::<1>() {
-        Some((magic, [version])) if *magic == MAGIC => Some(*version == folder::VERSION),
-        _ => None,
-    })
-}
-
-/// The unfinished output, for `stop` to remove. Creating, renaming and removing it only happen
-/// while this is locked, so Ctrl+C never meets a half-done step.
-static UNFINISHED: Mutex<Option<PathBuf>> = Mutex::new(None);
-
-/// Let `fill` write a file beside the target, then rename it, so a failure never leaves a partial
-/// output.
-fn write_output<T>(
-    path: &Path,
-    fill: impl FnOnce(&mut File) -> Result<T, Failure>,
-) -> Result<T, Failure> {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(".{}.tmp", std::process::id()));
-    let tmp = PathBuf::from(tmp);
-    let mut unfinished = UNFINISHED.lock().unwrap();
-    let mut file = File::options()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .map_err(at(&tmp))?;
-    *unfinished = Some(tmp.clone());
-    drop(unfinished);
-
-    let filled = fill(&mut file);
-    drop(file); // Windows cannot rename an open file
-
-    let mut unfinished = UNFINISHED.lock().unwrap();
-    let result = filled.and_then(|value| {
-        fs::rename(&tmp, path).map_err(at(path))?;
-        Ok(value)
-    });
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp); // the first error is the one to report
-    }
-    *unfinished = None;
-    result
-}
-
-/// Let `fill` write into a new folder beside the target, then rename it.
-fn write_folder(
-    path: &Path,
-    fill: impl FnOnce(&Path) -> Result<(), Failure>,
-) -> Result<(), Failure> {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(".{}.tmp", std::process::id()));
-    let tmp = PathBuf::from(tmp);
-    let mut unfinished = UNFINISHED.lock().unwrap();
-    fs::create_dir(&tmp).map_err(at(&tmp))?; // fails if it exists, so everything in it is ours
-    *unfinished = Some(tmp.clone());
-    drop(unfinished);
-
-    let result = fill(&tmp).and_then(|()| rename_folder(&tmp, path).map_err(at(path)));
-    if result.is_err() {
-        let _ = fs::remove_dir_all(&tmp); // the first error is the one to report
-        if tmp.exists() {
-            let tmp = tmp.display();
-            let _ = writeln!(io::stderr(), "bitweave: could not remove {tmp}");
+    let password = match &options.password_file {
+        Some(path) => read_password(path)?,
+        None => {
+            note("A forgotten password cannot be recovered.");
+            ask("New password: ")?
         }
+    };
+    if password.is_empty() {
+        return Err(Failure::File("the password is empty".into()));
     }
-    *UNFINISHED.lock().unwrap() = None;
-    result
+    if password.chars().count() < SHORT_PASSWORD {
+        note(&format!(
+            "warning: passwords below {SHORT_PASSWORD} characters are easier to guess"
+        ));
+    }
+    if options.password_file.is_none() && ask("Repeat it: ")? != password {
+        return Err(Failure::File("the two passwords are different".into()));
+    }
+    Ok(Some(password))
 }
 
-/// Windows refuses while a virus scanner still reads one of the new files, so try again.
-fn rename_folder(tmp: &Path, path: &Path) -> io::Result<()> {
-    let mut attempt = 1;
-    loop {
-        let result = match path.symlink_metadata() {
-            Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
-            Err(_) => fs::rename(tmp, path),
-        };
-        match result {
-            // access denied, or in use by another program
-            Err(e) if cfg!(windows) && attempt < 20 && matches!(e.raw_os_error(), Some(5 | 32)) => {
-                std::thread::sleep(Duration::from_millis(100));
-                attempt += 1;
-            }
-            result => return result,
-        }
+/// The password for an existing archive, if it needs one.
+fn password_for(archive: &Path, options: &Options) -> Result<Option<String>, Failure> {
+    match &options.password_file {
+        Some(path) => read_password(path).map(Some),
+        None if tasks::content(archive)? == Content::Encrypted => ask("Password: ").map(Some),
+        None => Ok(None),
     }
 }
 
-/// Ctrl+C while a folder is restored: only the thread that writes it can remove it safely.
-static STOPPED: AtomicBool = AtomicBool::new(false);
-
-fn stopped() -> bool {
-    STOPPED.load(Ordering::Relaxed)
-}
-
-/// Ctrl+C: runs on its own thread while the command is still working.
-fn stop() {
-    // stays locked until the program has ended, so that no new file can appear
-    let unfinished = UNFINISHED.lock().unwrap();
-    if let Some(tmp) = &*unfinished {
-        if tmp.is_dir() {
-            STOPPED.store(true, Ordering::Relaxed);
-            return;
-        }
-        let _ = fs::remove_file(tmp);
-    }
-    let _ = writeln!(io::stderr(), "bitweave: stopped");
-    std::process::exit(130);
+/// Not on stdout, which may go into a file.
+fn note(text: &str) {
+    let _ = writeln!(io::stderr(), "bitweave: {text}");
 }
 
 // ---------- commands ----------
@@ -347,18 +290,6 @@ fn size_summary(original: u64, archive: u64) -> String {
     let (n, a) = (original as f64, archive as f64);
     let (ratio, saved) = (n / a, 100.0 * (1.0 - a / n));
     format!("{original} -> {archive} bytes, ratio {ratio:.3}, saved {saved:.2}%")
-}
-
-/// Read a new archive back from the disk and restore it, without keeping the result. Success must
-/// mean that the input can really be restored: its checksum is in the archive.
-fn check_archive(file: &mut File, path: &Path) -> Result<u64, Failure> {
-    let size = file.metadata().map_err(at(path))?.len();
-    file.rewind().map_err(at(path))?;
-    match engine::decompress_stream(BufReader::new(file), size, io::sink()) {
-        Ok(_) => Ok(size),
-        Err(bitweave::Error::Read(m)) => Err(Failure::File(format!("{}: {m}", path.display()))),
-        Err(_) => Err(Failure::Check),
-    }
 }
 
 /// The table that --report shows.
@@ -397,93 +328,30 @@ fn compress(
     options: &Options,
     out: &mut impl Write,
 ) -> Result<(), Failure> {
-    check_output(output, options.overwrite, inputs)?;
-    let input = match inputs {
-        [input] if !input.is_dir() => input,
-        _ => return compress_folders(inputs, output, options, out),
-    };
-    let (source, _) = open(input)?;
+    tasks::check_compress(inputs, output, options.overwrite)?;
+    keep_password_file(output, options)?;
     let (mut report, codecs) = Report::new(options);
-    let add_to_report = |info: BlockInfo| report.add(&info);
-    let (header, size) = write_output(output, move |file| {
-        let writer = BufWriter::new(&mut *file);
-        let header =
-            engine::compress_stream(source, writer, options.block_size, codecs, add_to_report)
-                .map_err(name_files(input, output))?;
-        Ok((header, check_archive(file, output)?))
-    })?;
-    let summary = size_summary(header.original_size, size);
+    let task = CompressOptions {
+        block_size: options.block_size,
+        codecs,
+        skip_links: options.skip_links,
+        overwrite: options.overwrite,
+        password: new_password(options)?,
+    };
+    let done = tasks::compress(&JOB, inputs, output, &task, |info| report.add(&info))?;
+    let mut summary = size_summary(done.original_size, done.archive_size);
+    if let Some(entries) = &done.entries {
+        summary = format!("{}: {summary}", count(entries));
+    }
+    summary += ", restore checked";
+    if options.encrypt {
+        summary += ", encrypted";
+    }
+    if done.skipped > 0 {
+        summary += &format!(", {} left out", plural(done.skipped, "link"));
+    }
     let report = report.text.unwrap_or_default();
-    writeln!(out, "{report}{summary}, restore checked").map_err(at_stdout)
-}
-
-fn compress_folders(
-    inputs: &[PathBuf],
-    output: &Path,
-    options: &Options,
-    out: &mut impl Write,
-) -> Result<(), Failure> {
-    // "compress *.txt --overwrite" without an archive name must not replace the last text file
-    if output.exists() {
-        let mut old = File::open(output).map_err(at(output))?;
-        if holds_folder(&mut old).map_err(at(output))?.is_none() {
-            return Err(Failure::File(format!(
-                "only a BitWeave archive can be replaced when compressing folders or several \
-                 files: {}",
-                output.display()
-            )));
-        }
-    }
-    let parent = output_folder(output)?.canonicalize().map_err(at(output))?;
-    for input in inputs {
-        if input.is_dir() && parent.starts_with(input.canonicalize().map_err(at(input))?) {
-            return Err(Failure::File(format!(
-                "the archive cannot be inside a folder that is compressed: {}",
-                output.display()
-            )));
-        }
-    }
-
-    let folders = Folders::read(inputs, options.skip_links)?;
-    let (mut report, codecs) = Report::new(options);
-    let (entries, size) = write_output(output, |file| {
-        let entries = folder::compress_stream(
-            folders.entries.clone(),
-            folders.open(),
-            BufWriter::new(&mut *file),
-            options.block_size,
-            codecs,
-            |info| report.add(&info),
-        )
-        .map_err(|e| match e {
-            bitweave::Error::Write(m) => Failure::File(format!("{}: {m}", output.display())),
-            e => Failure::Core(e), // a reading error names its file
-        })?;
-        // read the archive back from the disk, as for a single file
-        let size = file.metadata().map_err(at(output))?.len();
-        let checked = Archive::open(BufReader::new(file), size).and_then(|mut archive| {
-            archive.restore(|_, _| Ok(()))?;
-            Ok(archive.entries == entries)
-        });
-        match checked {
-            Ok(true) => Ok((entries, size)),
-            Err(bitweave::Error::Read(m)) => {
-                Err(Failure::File(format!("{}: {m}", output.display())))
-            }
-            _ => Err(Failure::Check),
-        }
-    })?;
-    let summary = size_summary(total_size(&entries), size);
-    let (report, count) = (report.text.unwrap_or_default(), count(&entries));
-    let links = match folders.skipped {
-        0 => String::new(),
-        n => format!(", {} left out", plural(n, "link")),
-    };
-    writeln!(out, "{report}{count}: {summary}, restore checked{links}").map_err(at_stdout)
-}
-
-fn total_size(entries: &[Entry]) -> u64 {
-    entries.iter().map(|e| e.size).sum()
+    writeln!(out, "{report}{summary}").map_err(at_stdout)
 }
 
 fn plural(n: usize, word: &str) -> String {
@@ -506,121 +374,52 @@ fn decompress(
     options: &Options,
     out: &mut impl Write,
 ) -> Result<(), Failure> {
-    let (mut archive, size) = open(input)?;
-    let is_folder = holds_folder(&mut archive).map_err(at(input))?;
-    if let Some(name) = &options.only {
-        if is_folder == Some(false) {
-            return Err(Failure::File(
-                "--only needs an archive of a folder or several files; this one holds a single \
-                 file, without a name"
-                    .into(),
-            ));
-        }
-        check_output(output, options.overwrite, &[input.to_owned()])?;
-        return decompress_one(archive, size, input, output, name, out);
-    }
-    if is_folder == Some(true) {
-        return decompress_folder(archive, size, input, output, out);
-    }
-    check_output(output, options.overwrite, &[input.to_owned()])?;
-    let header = write_output(output, move |file| {
-        engine::decompress_stream(BufReader::new(archive), size, BufWriter::new(file))
-            .map_err(name_files(input, output))
-    })?;
-    let restored = header.original_size;
-    writeln!(out, "{restored} bytes restored, SHA-256 matches").map_err(at_stdout)
-}
-
-fn decompress_one(
-    archive: File,
-    size: u64,
-    input: &Path,
-    output: &Path,
-    name: &str,
-    out: &mut impl Write,
-) -> Result<(), Failure> {
-    let failed = name_files(input, output);
-    let mut archive = Archive::open(BufReader::new(archive), size).map_err(&failed)?;
-    let entries = &archive.entries;
-    let found = |e: &Entry| e.name == name && e.kind != Kind::EmptyFolder;
-    let Some(i) = entries.iter().position(found) else {
-        let folder = format!("{name}/");
-        let is_folder = |e: &Entry| e.name == name || e.name.starts_with(&folder);
-        return Err(Failure::File(if entries.iter().any(is_folder) {
-            format!("--only takes out one file, but this is a folder: {name}")
-        } else {
-            format!("not in the archive (inspect shows the names): {name}")
-        }));
+    keep_password_file(output, options)?;
+    let content = tasks::content(input)?;
+    let task = DecompressOptions {
+        only: options.only.clone(),
+        overwrite: options.overwrite,
+        password: password_for(input, options)?,
     };
-    let entry = entries[i].clone();
-    write_output(output, |file| {
-        let mut writer = BufWriter::new(&mut *file);
-        let write = |piece: &[u8]| {
-            let result = writer.write_all(piece);
-            result.map_err(|e| bitweave::Error::Write(e.to_string()))
-        };
-        archive.restore_one(i, write).map_err(&failed)?;
-        writer.flush().map_err(at(output))?;
-        drop(writer);
-        files::set_date(file, &entry);
-        if entry.kind == Kind::Executable {
-            files::make_executable(file).map_err(at(output))?;
+    let done = tasks::decompress(&JOB, input, output, &task)?;
+    let size = done.size;
+    match &done.entries {
+        Some(entries) => {
+            let count = count(entries);
+            writeln!(out, "{count}: {size} bytes restored, all checksums match")
         }
-        Ok(())
-    })?;
-    writeln!(out, "{} bytes restored, checksums match", entry.size).map_err(at_stdout)
-}
-
-fn decompress_folder(
-    archive: File,
-    size: u64,
-    input: &Path,
-    output: &Path,
-    out: &mut impl Write,
-) -> Result<(), Failure> {
-    let output: PathBuf = output.components().collect(); // without a "/" at the end
-    output_folder(&output)?;
-    if output.symlink_metadata().is_ok() {
-        return Err(Failure::File(format!(
-            "the archive holds a folder, which needs a new name, but this exists: {}",
-            output.display()
-        )));
+        None if content == Content::File => {
+            writeln!(out, "{size} bytes restored, SHA-256 matches")
+        }
+        None => writeln!(out, "{size} bytes restored, checksums match"),
     }
-    let failed = |e| match e {
-        bitweave::Error::Read(m) => Failure::File(format!("{}: {m}", input.display())),
-        e => Failure::Core(e), // a writing error names its file
-    };
-    let mut archive = Archive::open(BufReader::new(archive), size).map_err(failed)?;
-    files::check_names(&archive.entries)?;
-    write_folder(&output, |tmp| {
-        let result = files::restore(&mut archive, tmp, stopped);
-        if stopped() {
-            return Err(Failure::Stopped);
-        }
-        result.map_err(failed)
-    })?;
-    let (count, size) = (count(&archive.entries), total_size(&archive.entries));
-    writeln!(out, "{count}: {size} bytes restored, all checksums match").map_err(at_stdout)
+    .map_err(at_stdout)
 }
 
-fn inspect_folder(file: File, size: u64, path: &Path, out: &mut impl Write) -> Result<(), Failure> {
-    let archive = Archive::open(BufReader::new(file), size).map_err(name_files(path, path))?;
-    let entries = &archive.entries;
-    let summary = size_summary(total_size(entries), size);
+fn inspect_folder(path: &Path, options: &Options, out: &mut impl Write) -> Result<(), Failure> {
+    let password = password_for(path, options)?;
+    let list = tasks::list(&JOB, path, password.as_deref())?;
+    let entries = list.entries.unwrap_or_default();
+    let summary = size_summary(list.original_size, list.archive_size);
+    let encrypted = if list.encrypted {
+        "encrypted   yes\n"
+    } else {
+        ""
+    };
     write!(
         out,
-        "version     {}\nblock size  {}\nblocks      {}\ncontent     {}\nsize        {summary}\n",
-        folder::VERSION,
-        archive.block_size(),
-        archive.block_count(),
-        count(entries)
+        "version     {}\n{encrypted}block size  {}\nblocks      {}\ncontent     {}\nsize        {summary}\n",
+        list.version,
+        list.block_size,
+        list.block_count,
+        count(&entries)
     )
     .map_err(at_stdout)?;
     if !entries.is_empty() {
         let (a, b, c) = ("size", "changed (UTC)", "kind");
         writeln!(out, "\n{a:>13}  {b:19}  {c:7}  name").map_err(at_stdout)?;
     }
-    for e in entries {
+    for e in &entries {
         let kind = match e.kind {
             Kind::File => "file",
             Kind::Executable => "program",
@@ -633,11 +432,15 @@ fn inspect_folder(file: File, size: u64, path: &Path, out: &mut impl Write) -> R
     writeln!(out, "\n{note}").map_err(at_stdout)
 }
 
-fn inspect(path: &Path, out: &mut impl Write) -> Result<(), Failure> {
-    let (mut file, size) = open(path)?;
-    if holds_folder(&mut file).map_err(at(path))? == Some(true) {
-        return inspect_folder(file, size, path, out);
+fn inspect(path: &Path, options: &Options, out: &mut impl Write) -> Result<(), Failure> {
+    let content = tasks::content(path)?;
+    if content == Content::Folder
+        || content == Content::Encrypted
+        || options.password_file.is_some()
+    {
+        return inspect_folder(path, options, out);
     }
+    let (file, size) = tasks::open(path)?;
     let failed = name_files(path, path);
     let mut reader = Reader::new(BufReader::new(file), size).map_err(&failed)?;
     let h = reader.header.clone();
@@ -670,9 +473,9 @@ fn at_stdout(e: io::Error) -> Failure {
     at(Path::new("output"))(e)
 }
 
-fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Failure> {
+fn run(command: Command) -> Result<(), Failure> {
     let mut out = BufWriter::new(io::stdout().lock());
-    match parse(args).map_err(Failure::Usage)? {
+    match command {
         Command::Help => out.write_all(HELP.as_bytes()).map_err(at_stdout)?,
         Command::Version => {
             writeln!(out, "bitweave {}", env!("CARGO_PKG_VERSION")).map_err(at_stdout)?
@@ -683,32 +486,49 @@ fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Failure> {
         Command::Decompress(input, output, options) => {
             decompress(&input, &output, &options, &mut out)?
         }
-        Command::Inspect(path) => inspect(&path, &mut out)?,
+        Command::Inspect(path, options) => inspect(&path, &options, &mut out)?,
     }
     out.flush().map_err(at_stdout)
 }
 
 fn main() -> ExitCode {
-    let _ = ctrlc::set_handler(stop); // without it, Ctrl+C still ends the program
-    let (code, message) = match run(std::env::args_os().skip(1)) {
-        Ok(()) => return ExitCode::SUCCESS,
-        Err(Failure::File(m)) => (1, m),
-        Err(Failure::Usage(m)) => (2, format!("{m}\nTry: bitweave --help")),
-        Err(Failure::Core(e)) => match e {
-            bitweave::Error::Archive(m) => (3, format!("bad archive: {m}")),
-            bitweave::Error::SizeLimit(m) => (4, format!("size limit: {m}")),
-            bitweave::Error::Argument(m) => (2, m),
-            bitweave::Error::Read(m) | bitweave::Error::Write(m) => (1, m),
-        },
-        Err(Failure::Stopped) => (130, "stopped".to_owned()),
-        Err(Failure::Check) => {
-            let m =
-                "internal error: the new archive does not restore the input, so it was not written";
-            (5, m.to_owned())
+    // without it, Ctrl+C still ends the program
+    let _ = ctrlc::set_handler(|| {
+        JOB.interrupt(|left| {
+            console::restore();
+            if let Some(file) = left {
+                note(&format!("could not remove {}", file.display()));
+            }
+            note("stopped");
+            std::process::exit(130);
+        })
+    });
+    let command = match parse(std::env::args_os().skip(1)) {
+        Ok(command) => command,
+        Err(message) => {
+            note(&format!("{message}\nTry: bitweave --help"));
+            return ExitCode::from(2);
         }
     };
-    let _ = writeln!(io::stderr(), "bitweave: {message}");
-    ExitCode::from(code)
+    let Err(failure) = run(command) else {
+        return ExitCode::SUCCESS;
+    };
+    if let Some(left) = JOB.left_behind() {
+        note(&format!("could not remove {}", left.display()));
+    }
+    note(&failure.to_string());
+    ExitCode::from(match failure {
+        Failure::File(_) => 1,
+        Failure::Core(e) => match e {
+            bitweave::Error::Archive(_) | bitweave::Error::Password => 3,
+            bitweave::Error::SizeLimit(_) => 4,
+            bitweave::Error::Argument(_) => 2,
+            bitweave::Error::Read(_) | bitweave::Error::Write(_) => 1,
+        },
+        Failure::PasswordNeeded => 1, // was asked for before
+        Failure::Check => 5,
+        Failure::Stopped => 130,
+    })
 }
 
 #[cfg(test)]
@@ -726,6 +546,8 @@ mod tests {
             report,
             all_codecs: false,
             skip_links: false,
+            encrypt: false,
+            password_file: None,
             only: None,
             overwrite: false,
         };
@@ -741,7 +563,7 @@ mod tests {
         );
         assert_eq!(
             parsed("inspect -- --report"),
-            Ok(Command::Inspect("--report".into()))
+            Ok(Command::Inspect("--report".into(), options(262_144, false)))
         );
         assert!(matches!(
             parsed("compress a b c --skip-links"),
@@ -757,52 +579,12 @@ mod tests {
             "compress a b --block-size",
             "compress a b --only x",
             "decompress a b --only",
+            "decompress a b --encrypt",
+            "compress a b --password-file x",
+            "compress a b --encrypt --password-file",
             "compress a b --block-size 1023",
         ] {
             assert!(parsed(wrong).is_err(), "{wrong}");
         }
-    }
-
-    /// A new folder for one test.
-    fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("bitweave-{name}-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn a_wrong_new_archive_is_noticed() {
-        let dir = folder("check");
-        let (mut archive, _) = engine::compress(b"some data", 1024, Try::Default).unwrap();
-        for damaged in [false, true] {
-            let target = dir.join(format!("{damaged}"));
-            let result = write_output(&target, |file| {
-                file.write_all(&archive).unwrap();
-                check_archive(file, &target)
-            });
-            if damaged {
-                assert!(matches!(result, Err(Failure::Check)));
-            } else {
-                assert!(matches!(result, Ok(size) if size == archive.len() as u64));
-            }
-            assert_eq!(target.exists(), !damaged);
-            *archive.last_mut().unwrap() ^= 1;
-        }
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_failed_write_leaves_nothing_behind() {
-        let dir = folder("write");
-        let target = dir.join("target");
-        fs::create_dir_all(target.join("not empty")).unwrap(); // so the rename must fail
-        let result = write_output(&target, |file| file.write_all(b"x").map_err(at(&target)));
-        assert!(matches!(result, Err(Failure::File(_))));
-        let names: Vec<_> = fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(names, ["target"]);
     }
 }

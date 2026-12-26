@@ -162,11 +162,16 @@ def read_archive_file(path):
     return head + rest
 
 
+AGE_MAGIC = b"age-encryption.org/"  # start of an encrypted archive
+
+
 def archive_version(path):
     """Return the version byte, or None if this is no BitWeave archive."""
     with open(path, "rb") as f:
-        head = f.read(5)
-    return head[4] if len(head) == 5 and head[:4] == MAGIC else None
+        head = f.read(len(AGE_MAGIC))
+    if head == AGE_MAGIC:
+        raise OSError(f"encrypted, which only the Rust version of BitWeave supports: {path}")
+    return head[4] if len(head) >= 5 and head[:4] == MAGIC else None
 
 
 def read_input_file(path):

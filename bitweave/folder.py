@@ -22,6 +22,11 @@ VERSION = 3
 HEADER_FORMAT = "<4sBBIQI"   # magic, version, flags, block size, stored and original list length
 CHECKED_SIZE = struct.calcsize(HEADER_FORMAT)  # then a SHA-256 of these bytes and the list
 HEADER_SIZE = CHECKED_SIZE + 32
+START_SIZE = struct.calcsize("<4sBBI")
+# Flags. TRAILER: everything after the block size is at the end of the archive, so that it can be
+# written from start to end. Encryption needs that. SINGLE: the archive holds one file, which is
+# restored as a file and not as a folder.
+TRAILER, SINGLE = 1, 2
 COUNTS_FORMAT = "<II"        # blocks, entries
 BLOCK_FORMAT = "<BI32s"      # codec, stored length, SHA-256 of the original block
 ENTRY_FORMAT = "<BQqH"       # kind, size, date of the last change, length of the name; the name
@@ -69,8 +74,10 @@ def join_blocks(blocks):
     return b"".join(struct.pack("<BI", codec, len(body)) + body for codec, body in blocks)
 
 
-def compress(entries, block_size=DEFAULT_BLOCK_SIZE, force=None, all_codecs=False):
+def compress(entries, block_size=DEFAULT_BLOCK_SIZE, force=None, all_codecs=False, flags=0):
     """Return (archive, [BlockInfo]). The entries may come in any order."""
+    if flags & SINGLE and not is_single(entries):
+        raise ValueError("not a single file")
     candidates = check_options(block_size, force, all_codecs)
     entries = sorted(((e.name.encode(), e) for e in entries), key=lambda pair: order(pair[0]))
     if len(entries) > MAX_ENTRIES:
@@ -106,44 +113,57 @@ def compress(entries, block_size=DEFAULT_BLOCK_SIZE, force=None, all_codecs=Fals
     for start in range(0, len(listing), LIST_BLOCK_SIZE):
         body, info = compress_block(listing[start:start + LIST_BLOCK_SIZE], DEFAULT_CODECS)
         stored.append((info.codec, body))
-    return seal(block_size, b"".join(bodies), listing, join_blocks(stored)), infos
+    return seal(block_size, b"".join(bodies), listing, join_blocks(stored), flags), infos
 
 
-def seal(block_size, bodies, listing, stored_list):
-    head = struct.pack(HEADER_FORMAT, MAGIC, VERSION, 0, block_size, len(stored_list), len(listing))
-    return head + hashlib.sha256(head + listing).digest() + bodies + stored_list
+def is_single(entries):
+    return len(entries) == 1 and entries[0].kind != EMPTY_FOLDER
+
+
+def seal(block_size, bodies, listing, stored_list, flags=0):
+    head = struct.pack(HEADER_FORMAT, MAGIC, VERSION, flags, block_size, len(stored_list),
+                       len(listing))
+    head += hashlib.sha256(head + listing).digest()
+    if flags & TRAILER:
+        return head[:START_SIZE] + bodies + stored_list + head[START_SIZE:]
+    return head + bodies + stored_list
 
 
 def read_list(archive):
-    """Check header and checksum. Return (block size, list, position where the blocks end)."""
+    """Check header and checksum. Return (block size, list, start and end of the blocks)."""
     if len(archive) < HEADER_SIZE:
         raise ArchiveError("archive shorter than header")
-    head = archive[:CHECKED_SIZE]
+    start, end = HEADER_SIZE, len(archive)
+    head = archive[:HEADER_SIZE]
+    if head[5] & TRAILER:
+        start, end = START_SIZE, len(archive) - (HEADER_SIZE - START_SIZE)
+        head = archive[:start] + archive[end:]
+    head, digest = head[:CHECKED_SIZE], head[CHECKED_SIZE:]
     magic, version, flags, block_size, stored, original = struct.unpack(HEADER_FORMAT, head)
     if magic != MAGIC:
         raise ArchiveError("not a BitWeave archive (bad magic)")
     if version != VERSION:
         raise ArchiveError(f"unsupported version {version}")
-    if flags:
+    if flags & ~(TRAILER | SINGLE):
         raise ArchiveError(f"unknown flags {flags}")
     if not MIN_BLOCK_SIZE <= block_size <= MAX_BLOCK_SIZE:
         raise ArchiveError(f"block size {block_size} out of range")
     if not struct.calcsize(COUNTS_FORMAT) <= original <= MAX_LIST:
         raise ArchiveError(f"list length {original} out of range")
-    if stored > len(archive) - HEADER_SIZE:
+    if stored > end - start:
         raise ArchiveError(f"list of {stored} bytes exceeds the archive")
-    end = len(archive) - stored
+    end -= stored
     # stored like the blocks of a version 2 archive
     h = Header(LIST_BLOCK_SIZE, original, expected_block_count(original, LIST_BLOCK_SIZE), b"",
                BLOCKS_VERSION)
     try:
         listing = b"".join(DECODERS[codec](body, block_length(h, i))
-                           for i, (codec, body) in enumerate(read_blocks(h, archive, end)))
+                           for i, (codec, body) in enumerate(read_blocks(h, archive[:end + stored], end)))
     except ArchiveError as e:
         raise ArchiveError(f"list: {e}") from None
-    if hashlib.sha256(head + listing).digest() != archive[CHECKED_SIZE:HEADER_SIZE]:
+    if hashlib.sha256(head + listing).digest() != digest:
         raise ArchiveError("list: checksum does not match")
-    return block_size, listing, end
+    return block_size, listing, start, end
 
 
 def parse_list(listing, block_size, bodies_size):
@@ -226,8 +246,10 @@ def decompress_one(archive, name):
 
 def read_layout(archive):
     """Return (header, blocks, entries) after all checks that need no decoding."""
-    block_size, listing, end = read_list(archive)
-    blocks, entries = parse_list(listing, block_size, end - HEADER_SIZE)
+    block_size, listing, start, end = read_list(archive)
+    blocks, entries = parse_list(listing, block_size, end - start)
+    if archive[5] & SINGLE and not is_single([entry for entry, _ in entries]):
+        raise ArchiveError("marked as a single file, but holds something else")
     return Header(block_size, sum(size for _, size in entries), len(blocks), b""), blocks, entries
 
 
@@ -237,7 +259,8 @@ def restore_range(archive, h, blocks, start, end):
         return b""
     first, last = start // h.block_size, (end - 1) // h.block_size
     data = bytearray()
-    pos = HEADER_SIZE + sum(body_len for _, body_len, _ in blocks[:first])
+    pos = START_SIZE if archive[5] & TRAILER else HEADER_SIZE
+    pos += sum(body_len for _, body_len, _ in blocks[:first])
     for i in range(first, last + 1):
         codec, body_len, digest = blocks[i]
         block = DECODERS[codec](archive[pos:pos + body_len], block_length(h, i))
