@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased (0.5.0)
+
+- **Encryption with a password:** `compress --encrypt`. Contents, names, dates and sizes of the files are hidden, and changes are noticed. It uses the public [age format](https://c2sp.org/age), so the `age` program can open these archives too. **It is new and has not been reviewed by independent experts.** A forgotten password cannot be recovered. [Details](https://github.com/Jeakitor/BitWeave/blob/main/docs/architecture/encryption.md)
+- `decompress` and `inspect` ask for the password when they need it. `--password-file` is for scripts.
+- Archives without a password are the same as before. The Python version cannot open encrypted ones.
+- **A beta GUI**, in `rust/gui`. It is not part of the downloads yet.
+- `decompress` tries again for two seconds when another program, such as a virus scanner, is reading the new file. If an unfinished file cannot be removed, it says so.
+- New files are written to the disk completely before they replace older ones.
+
 ## 0.4.0 (2026-12-25)
 
 - **Folders and several files in one archive.** `compress` takes folders or several inputs, and `decompress` restores them into a new folder. Names, dates and empty folders are kept, and on Linux and macOS whether a file is a program.

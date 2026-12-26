@@ -56,7 +56,31 @@ jobs:
         working-directory: rust
       - name: Compare with the Python version
         run: python rust/tests/compare.py rust/target/release/examples/pipe 30
+      - name: Check the encryption with the official test files for age
+        run: python rust/tests/age_check.py rust/target/release/examples/pipe
+      - name: Check the encryption with the official age program
+        if: runner.os == 'Linux'  # Go is installed there
+        run: |
+          go install filippo.io/age/cmd/age@v1.3.2
+          python rust/tests/age_official.py rust/target/release/bitweave "$(go env GOPATH)/bin/age"
       - name: Run the command-line tests with the Rust command
         run: python -m unittest tests/test_cli.py
         env:
           BITWEAVE_PROGRAM: rust/target/release/bitweave
+
+  gui:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    name: GUI, ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run the GUI tests, which need no screen
+        run: cargo test --locked --profile quick
+        working-directory: rust/gui
+      - name: Build the program
+        run: cargo build --release --locked
+        working-directory: rust/gui

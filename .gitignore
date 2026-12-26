@@ -6,7 +6,7 @@ build/
 dist/
 
 # Rust
-rust/target/
+target/
 
 # Virtual environments
 .venv/

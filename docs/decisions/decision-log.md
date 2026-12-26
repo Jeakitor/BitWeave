@@ -261,3 +261,18 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Changed while building:** in the sort order, `/` comes before every other character. Checking that no file is also used as a folder then needs only the neighbouring name.
 - **Added in step 2:** (a) `compress` on Windows also stops at names Windows cannot store, so an archive made there can be restored there. (b) With a folder or several inputs, `--overwrite` replaces only BitWeave archives: a forgotten archive name in `compress *.txt --overwrite` would otherwise destroy the last text file. (c) A folder is restored under a temporary name beside its target, like a file (D17).
 - **Added in step 3:** `--only` takes out one file, not a folder. `--overwrite` works with it, since the output is a file.
+
+### D40 — Encryption
+- **Date:** 2026-12-26 · **Status:** accepted (owner, 2026-12-26); built, not released. See [encryption.md](../architecture/encryption.md)
+- **Proposal:** [encryption-proposal.md](../architecture/encryption-proposal.md), with all six recommendations: the age format with passwords only; small packages and our own code around them; names always hidden; a warning below 12 characters; `--password-file` for scripts; no encryption in the Python version.
+- **New packages:** `chacha20poly1305`, `scrypt`, `hkdf`, `hmac`, `getrandom`, `base64ct`, `rpassword` (the prompt), and on Windows `winapi-util` (puts the console back after Ctrl+C at the prompt). The list in `Cargo.lock` grows from 25 to 50 entries.
+- **Added while building:** (a) a password for an archive that is not encrypted is an error. (b) With a folder or several inputs, `--overwrite` replaces an encrypted file only if its name ends with `.bwv`. (c) The file handling of the command moved into the library (`rust/src/tasks.rs`), so that the command and the GUI share it.
+- **Review:** a second AI assistant, which had not written the code, reviewed it on 2026-12-26. It found no mistake in the encryption, and seven in the handling of files, memory and the console. All are fixed. This does not replace a review by independent experts.
+
+### D41 — GUI
+- **Date:** 2026-12-26 · **Status:** started at the owner's request; first version built, not released. The owner tried it on 2026-12-26 and keeps it as the beta; a design of our own, developed together with the owner, follows. The toolkit was chosen by the AI assistant and can still be changed by the owner
+- **Decision:** a separate Rust program in `rust/gui`, which uses the same library as the command (`rust/src/tasks.rs`). It does not call the command.
+- **Toolkit:** egui with eframe. It is written in Rust, needs no browser engine and no Qt, gives one program file, and looks the same on all systems. Price: it does not look like a native Windows program, and it brings many packages: 157 in the Windows program, 402 in `rust/gui/Cargo.lock` for all systems and tests. The program has about 7 MB.
+- **Why separate:** those packages stay out of the command and its download.
+- **Icons and art** come later, from the owner. All colours, fonts, sizes and pictures are in `rust/gui/src/theme.rs`; `rust/gui/assets/README.md` lists what can be added.
+- **Open:** whether and how the GUI becomes a download. Before that, a file with the licences of its packages and fonts is needed, and a test on Linux and macOS.

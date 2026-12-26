@@ -18,7 +18,8 @@ The design splits a file into independent blocks, compresses each one with its o
 | Benchmarks | done for v1 and v2 ([results](docs/benchmarks/results-2026-12-23-v2.md)) |
 | Rust version | core and command done, same archives as the Python version ([plan](docs/architecture/rust-core-proposal.md)) |
 | Folders and several files per archive | done, from version 0.4.0 on ([format](docs/architecture/bitweave-v3.md)) |
-| GUI | not started |
+| Encryption with a password | built, not released yet, not independently reviewed ([details](docs/architecture/encryption.md)) |
+| GUI | beta, not in a release yet ([how to build it](#gui)) |
 
 "Done" means implemented with passing tests.
 
@@ -53,7 +54,8 @@ bitweave/engine.py   block splitting, adaptive codec selection, SHA-256 check
 bitweave/cli.py      command-line tool
 bench/               benchmark dataset and runner
 tests/               unittest suite
-rust/                the Rust version, which the downloads contain
+rust/                the Rust version, which the downloads contain; also encryption (src/age.rs)
+rust/gui/            the GUI
 ```
 
 Archive: 53-byte header (magic, version, block size, original size, block count, SHA-256), then per block `codec | body_len | body`. Full spec: [version 2](docs/architecture/bitweave-v2.md), which builds on [version 1](docs/architecture/bitweave-v1.md).
@@ -91,8 +93,8 @@ shasum -a 256 bitweave-0.4.0-macos-arm64.tar.gz        # macOS
 ## Commands
 
 ```
-bitweave compress   INPUT... OUTPUT [--block-size BYTES] [--report] [--all-codecs]
-                    [--skip-links] [--overwrite]
+bitweave compress   INPUT... OUTPUT [--encrypt] [--block-size BYTES] [--report]
+                    [--all-codecs] [--skip-links] [--overwrite]
 bitweave decompress ARCHIVE OUTPUT [--only NAME] [--overwrite]
 bitweave inspect    ARCHIVE
 bitweave --version
@@ -126,7 +128,31 @@ bitweave decompress backup.bwv photo.jpg --only pictures/photo.jpg
 - `--only` takes out one file, named as `inspect` shows it, without restoring the rest. It checks only the parts that hold this file.
 - With several inputs or a folder, `--overwrite` replaces only a BitWeave archive.
 
-Exit codes: 0 success, 1 file or system error, 2 bad arguments, 3 malformed or damaged archive, 4 size limit exceeded, 5 a new archive failed its check (a bug in BitWeave), 130 stopped with Ctrl+C.
+### Encryption
+
+Not in a release yet, and only in the Rust version.
+
+```
+bitweave compress   my-folder backup.bwv --encrypt     # asks for a password twice
+bitweave decompress backup.bwv restored                # asks for it
+```
+
+- Contents, names, dates and sizes of the files are hidden, and changes to the archive are noticed. Its total size stays visible.
+- **A forgotten password cannot be recovered.** The original files are not deleted.
+- **It is new and has not been reviewed by independent experts.** It uses the public [age format](https://c2sp.org/age) instead of a method of our own, but mistakes are possible. [What it protects against and what not](docs/architecture/encryption.md).
+- `--password-file FILE` reads the password from a file, for scripts.
+
+Exit codes: 0 success, 1 file or system error, 2 bad arguments, 3 malformed or damaged archive or wrong password, 4 size limit exceeded, 5 a new archive failed its check (a bug in BitWeave), 130 stopped with Ctrl+C.
+
+### GUI
+
+A beta, not in a release yet. Its design will change. In the `rust/gui` folder, with [Rust](https://rust-lang.org/tools/install) installed:
+
+```
+cargo run --release
+```
+
+It compresses files and folders that you add or drop on the window, with or without a password, and opens archives: list the files, find one by name, take out one or all. It does the same as the command and uses the same code. So far, only the Windows version has been tried.
 
 ### Rust and Python version
 
@@ -169,7 +195,10 @@ The Rust version is checked against the Python one. In the `rust` folder:
 cargo test
 cargo build --release --bins --examples
 py tests/compare.py target/release/examples/pipe
+py tests/age_check.py target/release/examples/pipe
 ```
+
+For the GUI, run `cargo test --profile quick` in the `rust/gui` folder.
 
 `tests/test_cli.py` tests the Rust command instead of the Python one if the environment variable `BITWEAVE_PROGRAM` holds its path.
 
@@ -191,6 +220,7 @@ Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 - [Changelog](CHANGELOG.md)
 - [Format v3, for folders](docs/architecture/bitweave-v3.md)
+- [Encryption](docs/architecture/encryption.md)
 - [Format v2, for single files](docs/architecture/bitweave-v2.md)
 - [Architecture v1](docs/architecture/bitweave-v1.md)
 - [Decision log](docs/decisions/decision-log.md)
