@@ -28,13 +28,13 @@ def with_terminal(*command):
     shown = b""
     answered = 0
     try:
-        while True:
-            shown += os.read(terminal, 1000)
+        while data := os.read(terminal, 1000):  # macOS returns b"" at the end of the program
+            shown += data
             if shown.rstrip().endswith(b":") and shown.count(b":", answered):
                 answered = len(shown)
                 time.sleep(0.3)  # typing is hidden just after the prompt
                 os.write(terminal, PASSWORD.encode() + b"\n")
-    except OSError:  # the program has ended
+    except OSError:  # Linux reports the end like this
         pass
     code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
     os.close(terminal)

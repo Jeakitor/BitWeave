@@ -869,21 +869,32 @@ class TestEncryption(FolderCase):
     @unittest.skipIf(os.name == "nt", "needs a Unix terminal")
     def test_prompt(self):
         import pty
+        import select
 
         def talk(answers, *argv):
             pid, terminal = pty.fork()
             if pid == 0:
                 os.execv(PROGRAM, [PROGRAM, *argv])
             shown = b""
-            try:
-                for prompt, answer in answers:
-                    while not shown.endswith(prompt):
-                        shown += os.read(terminal, 1000)
-                    time.sleep(0.2)  # the program hides what is typed just after the prompt
-                    os.write(terminal, answer)
-                while True:
-                    shown += os.read(terminal, 1000)
-            except OSError:  # the program has ended
+
+            def read():
+                """Return b"" at the end of the program."""
+                nonlocal shown
+                if not select.select([terminal], [], [], 60)[0]:
+                    os.kill(pid, signal.SIGKILL)  # it hangs
+                try:
+                    data = os.read(terminal, 1000)
+                except OSError:  # how Linux reports the end; macOS returns b""
+                    data = b""
+                shown += data
+                return data
+
+            for prompt, answer in answers:
+                while not shown.endswith(prompt):
+                    self.assertTrue(read(), shown)
+                time.sleep(0.2)  # the program hides what is typed just after the prompt
+                os.write(terminal, answer)
+            while read():
                 pass
             code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
             os.close(terminal)

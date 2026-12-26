@@ -41,9 +41,9 @@ pub fn size(bytes: u64) -> String {
     format!("{value:.1} {unit}")
 }
 
-/// "12.0 MB → 4.0 MB, 66.7% saved"
+/// "12.0 MB to 4.0 MB, 66.7% saved"
 pub fn sizes(original: u64, archive: u64) -> String {
-    let text = format!("{} → {}", size(original), size(archive));
+    let text = format!("{} to {}", size(original), size(archive));
     if original == 0 {
         return text;
     }
@@ -197,9 +197,9 @@ mod tests {
         ] {
             assert_eq!(size(bytes), text);
         }
-        assert_eq!(sizes(2048, 1024), "2.0 KB → 1.0 KB, 50.0% saved");
-        assert_eq!(sizes(1000, 1053), "1,000 bytes → 1.0 KB, 5.3% larger");
-        assert_eq!(sizes(0, 53), "0 bytes → 53 bytes");
+        assert_eq!(sizes(2048, 1024), "2.0 KB to 1.0 KB, 50.0% saved");
+        assert_eq!(sizes(1000, 1053), "1,000 bytes to 1.0 KB, 5.3% larger");
+        assert_eq!(sizes(0, 53), "0 bytes to 53 bytes");
         assert_eq!(time(Duration::from_secs(61)), "1:01");
         assert_eq!(time(Duration::from_secs(3600)), "1:00:00");
     }
