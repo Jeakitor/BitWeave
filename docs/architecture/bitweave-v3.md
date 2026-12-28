@@ -1,6 +1,6 @@
 # BitWeave archive format, version 3
 
-Status: **final** since the release of version 0.4.0. Accepted in D39 and implemented in `bitweave/folder.py` and `rust/src/folder.rs`. Later versions of BitWeave must keep reading it. The two flags come with version 0.5.0 and may still change until its release; version 0.4.0 refuses archives that use them.
+Status: **final** since the release of version 0.4.0. Accepted in D39 and implemented in `bitweave/folder.py` and `rust/src/folder.rs`. Later versions of BitWeave must keep reading it. The two flags are final with the release of version 0.5.0; version 0.4.0 refuses archives that use them.
 
 Version 3 holds folders and several files. Archives of a single file stay [version 2](bitweave-v2.md). The reasons are in the [proposal](format-v3-proposal.md).
 

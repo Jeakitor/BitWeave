@@ -1,6 +1,6 @@
 # Encryption
 
-Status: built, not released yet. It may still change until version 0.5.0 is published. Accepted in D40; the reasons are in the [proposal](encryption-proposal.md).
+Status: **final** with the release of version 0.5.0. Later versions of BitWeave must keep reading these archives. Accepted in D40; the reasons are in the [proposal](encryption-proposal.md).
 
 **BitWeave's encryption is new and has not been reviewed by independent experts.** The method is well known and public, but mistakes in using it are possible. For secrets where a mistake would be serious, use an established program such as [age](https://age-encryption.org) or [VeraCrypt](https://veracrypt.io).
 
@@ -48,7 +48,7 @@ Every archive can also be opened without BitWeave's own encryption code: `age --
 |---|---|
 | All 147 official test files for age are accepted or refused as intended. Most use features that BitWeave must refuse; their encrypted contents are tested again with a password | `rust/tests/age_check.py` |
 | Against a separate age implementation in Python, written from the specification only | `rust/tests/age_check.py`, `rust/tests/age_reference.py` |
-| Against the official `age` program, both directions | `rust/tests/age_official.py`, on GitHub (not run yet) |
+| Against the official `age` program, both directions | `rust/tests/age_official.py`, on GitHub (Linux) |
 | Every changed bit, missing, added or swapped pieces | `rust/src/age.rs`, `rust/tests/age_check.py` |
 | The command and the password prompt | `tests/test_cli.py` |
 

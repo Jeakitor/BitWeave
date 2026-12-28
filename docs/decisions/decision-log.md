@@ -263,7 +263,7 @@ New decisions go at the bottom with the next number. Do not edit accepted entrie
 - **Added in step 3:** `--only` takes out one file, not a folder. `--overwrite` works with it, since the output is a file.
 
 ### D40 — Encryption
-- **Date:** 2026-12-26 · **Status:** accepted (owner, 2026-12-26); built, not released. See [encryption.md](../architecture/encryption.md)
+- **Date:** 2026-12-26 · **Status:** accepted (owner, 2026-12-26); part of version 0.5.0. See [encryption.md](../architecture/encryption.md)
 - **Proposal:** [encryption-proposal.md](../architecture/encryption-proposal.md), with all six recommendations: the age format with passwords only; small packages and our own code around them; names always hidden; a warning below 12 characters; `--password-file` for scripts; no encryption in the Python version.
 - **New packages:** `chacha20poly1305`, `scrypt`, `hkdf`, `hmac`, `getrandom`, `base64ct`, `rpassword` (the prompt), and on Windows `winapi-util` (puts the console back after Ctrl+C at the prompt). The list in `Cargo.lock` grows from 25 to 50 entries.
 - **Added while building:** (a) a password for an archive that is not encrypted is an error. (b) With a folder or several inputs, `--overwrite` replaces an encrypted file only if its name ends with `.bwv`. (c) The file handling of the command moved into the library (`rust/src/tasks.rs`), so that the command and the GUI share it.

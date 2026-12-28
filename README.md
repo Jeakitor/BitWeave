@@ -4,7 +4,7 @@ A lossless compressor for files and folders, built from scratch, with its own al
 
 The design splits a file into independent blocks, compresses each one with its own LZ77 + Huffman coder, and stores a block as is when that would be smaller. Two simpler codecs, Huffman and LZW, can be tried as well. Per-block choices and costs are reported, so you can see why each codec was picked.
 
-**Early version (0.4.0).** Keep your original files. The command is one small program for Windows, Linux and macOS that uses all processor cores. Its archives are about as small as gzip's in our tests ([comparison](docs/benchmarks/comparison-2026-12-24.md)). A slower Python version with the same results serves as the readable reference.
+**Early version (0.5.0).** Keep your original files. The command is one small program for Windows, Linux and macOS that uses all processor cores. Its archives are about as small as gzip's in our tests ([comparison](docs/benchmarks/comparison-2026-12-24.md)). A slower Python version with the same results serves as the readable reference.
 
 ## Status
 
@@ -18,8 +18,8 @@ The design splits a file into independent blocks, compresses each one with its o
 | Benchmarks | done for v1 and v2 ([results](docs/benchmarks/results-2026-12-23-v2.md)) |
 | Rust version | core and command done, same archives as the Python version ([plan](docs/architecture/rust-core-proposal.md)) |
 | Folders and several files per archive | done, from version 0.4.0 on ([format](docs/architecture/bitweave-v3.md)) |
-| Encryption with a password | built, not released yet, not independently reviewed ([details](docs/architecture/encryption.md)) |
-| GUI | beta, not in a release yet ([how to build it](#gui)) |
+| Encryption with a password | done, from version 0.5.0 on; not independently reviewed ([details](docs/architecture/encryption.md)) |
+| GUI | beta, not in the downloads ([how to build it](#gui)) |
 
 "Done" means implemented with passing tests.
 
@@ -66,9 +66,9 @@ Download the file for your system from the [releases page](https://github.com/Je
 
 | System | File |
 |---|---|
-| Windows (x64) | `bitweave-0.4.0-windows-x64.zip` |
-| Linux (x64) | `bitweave-0.4.0-linux-x64.tar.gz` |
-| macOS (Apple chip) | `bitweave-0.4.0-macos-arm64.tar.gz` |
+| Windows (x64) | `bitweave-0.5.0-windows-x64.zip` |
+| Linux (x64) | `bitweave-0.5.0-linux-x64.tar.gz` |
+| macOS (Apple chip) | `bitweave-0.5.0-macos-arm64.tar.gz` |
 
 ```
 .\bitweave.exe --version     # Windows
@@ -78,9 +78,9 @@ Download the file for your system from the [releases page](https://github.com/Je
 **Check the download.** The release has a file `SHA256SUMS`. This must print the same value as the line for your file (capital or small letters do not matter):
 
 ```
-Get-FileHash bitweave-0.4.0-windows-x64.zip            # Windows PowerShell
-sha256sum bitweave-0.4.0-linux-x64.tar.gz              # Linux
-shasum -a 256 bitweave-0.4.0-macos-arm64.tar.gz        # macOS
+Get-FileHash bitweave-0.5.0-windows-x64.zip            # Windows PowerShell
+sha256sum bitweave-0.5.0-linux-x64.tar.gz              # Linux
+shasum -a 256 bitweave-0.5.0-macos-arm64.tar.gz        # macOS
 ```
 
 **Warning about an unknown developer.** The programs are not signed, so Windows or macOS may stop them at first. If the value above matches, you can allow the program: on Windows with *More info → Run anyway*, on macOS under *System Settings → Privacy & Security*. You can also build it yourself, see below.
@@ -130,7 +130,7 @@ bitweave decompress backup.bwv photo.jpg --only pictures/photo.jpg
 
 ### Encryption
 
-Not in a release yet, and only in the Rust version.
+From version 0.5.0 on, and only in the Rust version.
 
 ```
 bitweave compress   my-folder backup.bwv --encrypt     # asks for a password twice
@@ -146,7 +146,7 @@ Exit codes: 0 success, 1 file or system error, 2 bad arguments, 3 malformed or d
 
 ### GUI
 
-A beta, not in a release yet. Its design will change. In the `rust/gui` folder, with [Rust](https://rust-lang.org/tools/install) installed:
+A beta, not in the downloads. Its design will change. In the `rust/gui` folder, with [Rust](https://rust-lang.org/tools/install) installed:
 
 ```
 cargo run --release
